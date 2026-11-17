@@ -15,7 +15,6 @@ class TaskMemoryTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         for name, value in (
             ("CONFIG_DB_PATH", Path(directory.name) / "config.db"),
-            ("DOWNLOAD_DIR", Path(directory.name)),
             ("tasks_store", {}),
         ):
             patcher = patch.object(media_app, name, value)
@@ -54,12 +53,10 @@ class TaskMemoryTests(unittest.TestCase):
         self.assertTrue(all(raw < 1000 and request < 1000 for raw, request in sizes))
         self.assertEqual(media_app.db_get_task("29")["raw"]["usage"]["total_tokens"], 42)
 
-    def test_image_error_evicts_cache_and_cleans_temp_files(self):
+    def test_image_error_evicts_cache(self):
         self.create_task("error", "image")
-        with patch.object(media_app.image_runner, "build_payload", side_effect=RuntimeError("upstream failed")), \
-             patch.object(media_app, "cleanup_files") as cleanup:
+        with patch.object(media_app.image_runner, "build_payload", side_effect=RuntimeError("upstream failed")):
             media_app.run_image_task("error", self.settings)
-        cleanup.assert_called_once_with([])
         self.assertEqual(media_app.tasks_store, {})
         task = media_app.get_task_status("error")
         self.assertEqual(task["status"], "error")
@@ -133,16 +130,24 @@ class TaskMemoryTests(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             conn.execute("SELECT 1")
 
-    def test_video_streams_to_disk_and_closes_response(self):
+    def test_video_streams_to_r2_and_closes_response_without_disk(self):
         response = MagicMock()
         response.__enter__.return_value = response
         response.headers = {"content-type": "video/mp4"}
         response.iter_content.return_value = iter([b"first", b"second"])
+        stored = {"url": "https://media.example.com/video.mp4", "filename": "video.mp4", "object_key": "video.mp4"}
+        def upload(chunks, key, content_type, **kwargs):
+            self.assertEqual(b"".join(chunks), b"firstsecond")
+            self.assertEqual(content_type, "video/mp4")
+            return stored
         with patch.object(media_app.requests, "get", return_value=response) as get, \
+             patch.object(media_app.r2, "object_key", return_value="video.mp4"), \
+             patch.object(media_app.r2, "upload_chunks", side_effect=upload), \
+             patch.object(media_app.Path, "open", side_effect=AssertionError("media touched disk")), \
              patch.object(media_app, "save_video_thumbnail", return_value=None):
             asset = media_app.save_video_asset("https://test/video.mp4", self.settings)
         self.assertTrue(get.call_args.kwargs["stream"])
-        self.assertEqual((media_app.DOWNLOAD_DIR / asset["filename"]).read_bytes(), b"firstsecond")
+        self.assertEqual(asset["url"], stored["url"])
         response.__exit__.assert_called_once()
 
 

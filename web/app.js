@@ -1,4 +1,5 @@
 const { createApp, ref, reactive, watch, onMounted, onBeforeUnmount, computed } = Vue;
+const isReferenceUrl = (url) => /^https?:\/\//i.test(String(url || ''));
 
 const rawFetch = window.fetch.bind(window);
 window.fetch = async (...args) => {
@@ -194,7 +195,6 @@ const app = createApp({
 
         const config = reactive({
             baseUrl: 'https://api.pixellelabs.com',
-            publicMediaBaseUrl: '',
             enableProxy: true,
             proxyUrl: 'http://127.0.0.1:10808',
             gptImage2ApiKey: '',
@@ -375,7 +375,6 @@ const app = createApp({
 
         const serializeConfig = () => ({
             baseUrl: config.baseUrl,
-            publicMediaBaseUrl: config.publicMediaBaseUrl,
             enableProxy: config.enableProxy,
             proxyUrl: config.proxyUrl,
             gptImage2ApiKey: config.gptImage2ApiKey,
@@ -425,7 +424,7 @@ const app = createApp({
 
         const applySavedConfig = (savedData) => {
             const savedConfig = savedData.config || {};
-            ['baseUrl', 'publicMediaBaseUrl', 'enableProxy', 'proxyUrl', 'gptImage2ApiKey', 'gptImage25FlareApiKey', 'gptImage25SunburstApiKey', 'gptImage25FlareMaxApiKey', 'gptImage25SunburstMaxApiKey', 'seedreamImageApiKey', 'gemini3ProImageApiKey', 'gemini31FlashImageApiKey', 'gemini31FlashLiteImageApiKey'].forEach(key => {
+            ['baseUrl', 'enableProxy', 'proxyUrl', 'gptImage2ApiKey', 'gptImage25FlareApiKey', 'gptImage25SunburstApiKey', 'gptImage25FlareMaxApiKey', 'gptImage25SunburstMaxApiKey', 'seedreamImageApiKey', 'gemini3ProImageApiKey', 'gemini31FlashImageApiKey', 'gemini31FlashLiteImageApiKey'].forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(savedConfig, key)) {
                     config[key] = savedConfig[key];
                 }
@@ -444,7 +443,7 @@ const app = createApp({
             ['image', 'video'].forEach(target => {
                 const saved = savedData.referenceImages?.[target];
                 if (Array.isArray(saved)) {
-                    referenceImages[target] = saved.filter(item => item.url?.startsWith('/downloads/'))
+                    referenceImages[target] = saved.filter(item => isReferenceUrl(item.url))
                         .map(item => ({ ...item, status: 'ready' }));
                     syncReferenceUrls(target);
                 } else {
@@ -623,7 +622,7 @@ const app = createApp({
                 try {
                     const item = JSON.parse(gallery);
                     if (referenceImages[targetName].some(ref => ref.url === item.url)) return;
-                    if (item.thumbnailUrl && item.url?.startsWith('/downloads/')) {
+                    if (item.thumbnailUrl && isReferenceUrl(item.url)) {
                         referenceImages[targetName].push({ ...item, id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
                             source: 'gallery', status: 'ready' });
                         syncReferenceUrls(targetName);
@@ -972,16 +971,9 @@ const app = createApp({
                     if (audioCount > 0 && imageCount === 0 && videoCount === 0) {
                         throw new Error('参考音频必须搭配至少一张参考图片或一个参考视频。');
                     }
-                    const hasLocalReferences = (!usingStartEnd && referenceImages.video.some(item => item.url?.startsWith('/downloads/')))
-                        || videoReferenceFiles.value.length
-                        || audioReferenceFiles.value.length;
-                    if (hasLocalReferences && !String(config.publicMediaBaseUrl || '').trim()) {
-                        throw new Error('上传本地参考素材前，请先在系统配置中填写参考素材公网地址。');
-                    }
                 }
                 const payload = new FormData();
                 appendCommonTaskFields(payload, video, resolveVideoApiKey(video.model), { includeReferences: !usingStartEnd });
-                payload.append('public_media_base_url', String(config.publicMediaBaseUrl || '').trim());
                 payload.append('duration', video.duration);
                 if (videoSupportsResolution.value && video.resolution) {
                     payload.append('resolution', video.resolution);

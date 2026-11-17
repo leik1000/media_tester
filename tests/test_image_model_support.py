@@ -197,6 +197,26 @@ class ImagePayloadTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["size"], "1K")
         self.assertNotIn("quality", kwargs["json"])
 
+    def test_r2_reference_edit_uses_memory_file_and_closes_it(self):
+        from unittest.mock import MagicMock
+        remote = MagicMock()
+        remote.__enter__.return_value = remote
+        remote.headers = {"Content-Type": "image/png"}
+        remote.iter_content.return_value = [b"image ", b"bytes"]
+        settings = _image_settings(model="gpt-image-2", image_url=["https://r2.example.com/ref.png"])
+        payload = image_runner.build_payload(settings)
+        captured = []
+        def post(*args, **kwargs):
+            handle = kwargs["files"][0][1][1]
+            self.assertEqual(handle.read(), b"image bytes")
+            captured.append(handle)
+            return _Response()
+        with patch.object(image_runner.requests, "get", return_value=remote), \
+             patch.object(image_runner.requests, "post", side_effect=post), \
+             patch.object(image_runner.Path, "open", side_effect=AssertionError("reference touched disk")):
+            image_runner.create_image(settings, payload)
+        self.assertTrue(captured[0].closed)
+
 
 if __name__ == "__main__":
     unittest.main()

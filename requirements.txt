@@ -3,3 +3,5 @@ uvicorn
 requests
 python-multipart
 Pillow
+boto3
+python-dotenv

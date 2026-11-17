@@ -3,7 +3,7 @@ import base64
 import json
 import mimetypes
 import os
-import tempfile
+import io
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -351,20 +351,24 @@ def create_openai_image_edit(
     if payload.get("quality"):
         data["quality"] = payload["quality"]
     handles = []
-    temp_paths = []
+    files = []
 
     try:
         for image_url in image_urls:
             with requests.get(image_url, timeout=timeout, proxies=proxies, stream=True) as response:
                 response.raise_for_status()
                 suffix = Path(urlparse(image_url).path or "").suffix or ".png"
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    temp_paths.append(tmp.name)
-                    for chunk in response.iter_content(chunk_size=1024 * 1024):
-                        tmp.write(chunk)
-            image_files.append(tmp.name)
+                handle = io.BytesIO()
+                handles.append(handle)
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if handle.tell() + len(chunk) > 20 * 1024 * 1024:
+                        raise RuntimeError("reference image exceeds 20 MB")
+                    handle.write(chunk)
+                handle.seek(0)
+                mime_type = response.headers.get("Content-Type", "").split(";", 1)[0]
+                files.append(("image", (f"reference{suffix}", handle,
+                                          mime_type or mimetypes.guess_type(f"image{suffix}")[0] or "image/png")))
 
-        files = []
         for file_path in image_files:
             path = Path(file_path)
             if not path.is_file():
@@ -387,11 +391,6 @@ def create_openai_image_edit(
     finally:
         for handle in handles:
             handle.close()
-        for temp_path in temp_paths:
-            try:
-                Path(temp_path).unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def extract_inline_image(data: dict[str, Any], proxies: dict[str, str] | None = None) -> tuple[bytes, str]:
@@ -438,10 +437,8 @@ def choose_suffix(mime_type: str) -> str:
 
 def save_image_bytes(
     image_bytes: bytes, mime_type: str, out_dir: str, output_name: str
-) -> Path:
-    target_dir = Path(out_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    file_path = target_dir / f"{output_name}{choose_suffix(mime_type)}"
-    file_path.write_bytes(image_bytes)
-    return file_path
+) -> dict:
+    import r2_storage as r2
+    del out_dir
+    return r2.upload_bytes(image_bytes, r2.object_key("images", f"{output_name}{choose_suffix(mime_type)}"), mime_type)
 

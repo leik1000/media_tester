@@ -445,14 +445,14 @@ def choose_suffix(content_type: str, media_url: str) -> str:
     return ".bin"
 
 
-def download_media(url: str, out_dir: str, output_name: str, timeout: int, proxies: dict[str, str] | None = None) -> Path:
-    response = requests.get(url, allow_redirects=True, timeout=timeout, proxies=proxies)
-    print(f"[DOWNLOAD] {url} -> {response.status_code}")
-    response.raise_for_status()
-    target_dir = Path(out_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    suffix = choose_suffix(str(response.headers.get("content-type") or ""), url)
-    file_path = target_dir / f"{output_name}{suffix}"
-    file_path.write_bytes(response.content)
-    return file_path
+def download_media(url: str, out_dir: str, output_name: str, timeout: int, proxies: dict[str, str] | None = None) -> dict:
+    import r2_storage as r2
+    del out_dir
+    with requests.get(url, allow_redirects=True, timeout=timeout, proxies=proxies, stream=True) as response:
+        response.raise_for_status()
+        content_type = str(response.headers.get("content-type") or "").split(";", 1)[0]
+        suffix = choose_suffix(content_type, url)
+        return r2.upload_chunks(response.iter_content(1024 * 1024),
+                                r2.object_key("videos", f"{output_name}{suffix}"),
+                                content_type or "application/octet-stream")
 

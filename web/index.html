@@ -488,8 +488,8 @@
                             <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-5 py-4">
                                 <p class="line-clamp-2 max-w-3xl text-sm text-gray-400">{{ selectedResult.prompt }}</p>
                                 <div v-if="selectedResult.status === 'completed' && selectedResult.url" class="flex gap-2">
-                                    <a v-if="selectedResult.type === 'image'" :href="selectedResult.url" download="generated_image.png" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">下载</a>
-                                    <a v-else :href="selectedResult.url" target="_blank" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">打开链接</a>
+                                    <a :href="'/api/task/' + encodeURIComponent(selectedResult.taskId || selectedResult.id) + '/download'" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">下载</a>
+                                    <a :href="selectedResult.url" target="_blank" rel="noopener" class="rounded-lg bg-white/5 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/10">打开 R2 链接</a>
                                 </div>
                             </div>
                         </div>
@@ -553,8 +553,7 @@
                             <input type="text" class="glass-input text-sm" v-model="config.baseUrl" placeholder="https://api.pixellelabs.com">
                         </div>
                         <div>
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5">参考素材公网地址</label>
-                            <input type="text" class="glass-input text-sm" v-model="config.publicMediaBaseUrl" placeholder="https://tester.example.com">
+                            <p class="text-xs text-gray-400">生成资源与参考素材统一保存在 R2，参考图直接使用 R2 公网 URL。存储配置由服务器环境变量管理。</p>
                         </div>
                         <div>
                             <label class="block text-xs font-medium text-gray-400 mb-1.5">代理地址</label>
@@ -583,6 +582,6 @@
         @keyframes shimmer { 100% { transform: translateX(100%); } }
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
-    <script src="/static/app.js?v=20260924-reference-cards"></script>
+    <script src="/static/app.js?v=20261117-r2-storage"></script>
 </body>
 </html>

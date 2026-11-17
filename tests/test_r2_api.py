@@ -1,0 +1,82 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi import BackgroundTasks
+
+import app
+
+
+class Form(dict):
+    def getlist(self, name):
+        value = self.get(name, [])
+        return value if isinstance(value, list) else [value]
+
+
+class R2ApiTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for patcher in (
+            patch.object(app, "CONFIG_DB_PATH", Path(directory.name) / "config.db"),
+            patch.object(app, "tasks_store", {}),
+            patch.object(app.r2, "settings", return_value={
+                "prefix": "media-tester", "public_base_url": "https://media.example.com",
+            }),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        app.init_config_db()
+        self.url = "https://media.example.com/media-tester/images/reference.png"
+
+    async def test_image_task_sends_r2_url_not_local_file_or_base64(self):
+        form = Form(image_url=[self.url], model="gemini-3-pro-image-preview")
+        request = SimpleNamespace(form=AsyncMock(return_value=form))
+        background = BackgroundTasks()
+        with patch.object(app.requests, "get", side_effect=AssertionError("R2 reference was downloaded again")):
+            await app.generate_image(request, background)
+        settings = background.tasks[0].args[1]
+        self.assertEqual(settings["image_file"], [])
+        self.assertEqual(settings["image_url"], [self.url])
+        payload = app.image_runner.build_payload(settings)
+        self.assertEqual(payload["contents"][0]["parts"][1]["fileData"]["fileUri"], self.url)
+
+    async def test_sora_video_upload_works_without_app_public_base_url(self):
+        upload = SimpleNamespace(filename="reference.mp4", content_type="video/mp4",
+                                 file=io.BytesIO(b"video"), close=AsyncMock())
+        form = Form(model="sora-v3-pro", duration="8", image_url=[self.url], video_file=[upload])
+        request = SimpleNamespace(form=AsyncMock(return_value=form))
+        background = BackgroundTasks()
+        with patch.object(app.r2, "upload_chunks", return_value={
+            "url": "https://media.example.com/media-tester/references/video/ref.mp4",
+        }):
+            await app.generate_video(request, background)
+        settings = background.tasks[0].args[1]
+        self.assertEqual(settings["image_file"], [])
+        self.assertEqual(settings["image_url"], [self.url])
+        self.assertTrue(settings["video_url"][0].startswith("https://media.example.com/"))
+        payload = app.video_runner.build_payload(settings)
+        self.assertEqual(payload["image_urls"], [self.url])
+
+    async def test_download_streams_r2_object_and_closes_body(self):
+        app.db_create_task("task", "image", {"model": "test"})
+        app.db_update_task("task", status="completed", local_url=self.url,
+                           object_key="media-tester/images/reference.png", filename="reference.png")
+        body = MagicMock()
+        body.iter_chunks.return_value = iter([b"abc", b"def"])
+        with patch.object(app.r2, "open_object", return_value={
+            "Body": body, "ContentLength": 6, "ContentType": "image/png",
+        }):
+            response = app.download_task_asset("task")
+            content = b"".join([chunk async for chunk in response.body_iterator])
+            await response.background()
+        self.assertEqual(content, b"abcdef")
+        self.assertIn("attachment;", response.headers["content-disposition"])
+        body.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

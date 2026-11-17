@@ -4,7 +4,8 @@ services:
     container_name: media-tester
     ports:
       - "5800:5800"
+    env_file:
+      - .env
     volumes:
-      - ./downloads:/app/downloads
       - ./data:/app/data
     restart: unless-stopped

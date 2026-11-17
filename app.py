@@ -2,6 +2,8 @@ import uuid
 import hashlib
 import hmac
 import json
+import io
+import logging
 import mimetypes
 import secrets
 import sqlite3
@@ -14,10 +16,12 @@ from typing import Dict, Any
 from urllib.parse import quote, urlparse, unquote
 
 from fastapi import FastAPI, Request, BackgroundTasks, HTTPException, Query
-from fastapi.responses import JSONResponse, FileResponse, RedirectResponse
+from fastapi.responses import JSONResponse, FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.background import BackgroundTask
 import requests
+import r2_storage as r2
 
 from tests import run_gemini_image_check as image_runner
 from tests import run_video_availability_check as video_runner
@@ -29,10 +33,6 @@ app.mount("/static", StaticFiles(directory="web"), name="static")
 
 # Only pending/running tasks live here; terminal results are stored in SQLite.
 tasks_store: Dict[str, Dict[str, Any]] = {}
-UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
-DOWNLOAD_DIR = Path(__file__).resolve().parent / "downloads"
-REFERENCE_MEDIA_DIR = DOWNLOAD_DIR / "reference-media"
-THUMB_DIR = DOWNLOAD_DIR / "thumbs"
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CONFIG_DB_PATH = DATA_DIR / "config.db"
 SESSION_COOKIE = "media_tester_session"
@@ -42,10 +42,20 @@ REFERENCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 SORA_V3_MODELS = {"sora-v3-pro", "sora-v3-fast"}
 SORA_V3_RATIOS = {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-REFERENCE_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-THUMB_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/downloads", StaticFiles(directory=str(DOWNLOAD_DIR)), name="downloads")
+
+
+@app.get("/downloads/{relative_path:path}")
+def legacy_download(relative_path: str):
+    """Old bookmarks resolve to R2; this route never reads a local media file."""
+    try:
+        return RedirectResponse(r2.legacy_url(f"/downloads/{relative_path}"), status_code=307)
+    except r2.R2Error as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.exception_handler(r2.R2Error)
+async def storage_error(_request, exc):
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 
 @contextmanager
@@ -121,6 +131,10 @@ def init_config_db() -> None:
             conn.execute("ALTER TABLE media_tasks ADD COLUMN thumbnail_url TEXT")
         if "thumbnail_filename" not in columns:
             conn.execute("ALTER TABLE media_tasks ADD COLUMN thumbnail_filename TEXT")
+        for column, kind in (("object_key", "TEXT"), ("thumbnail_object_key", "TEXT"),
+                             ("content_type", "TEXT"), ("size", "INTEGER"), ("sha256", "TEXT")):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE media_tasks ADD COLUMN {column} {kind}")
         # Apply to existing databases as well as fresh installations.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_media_tasks_created_at "
@@ -301,26 +315,8 @@ def form_bool(form, name: str, default: bool = False) -> bool:
 
 
 def split_reference_urls(urls: list[str]) -> tuple[list[str], list[str]]:
-    remote_urls: list[str] = []
-    local_files: list[str] = []
-    for url in urls:
-        value = str(url or "").strip()
-        if not value:
-            continue
-        parsed = urlparse(value)
-        path_value = parsed.path if parsed.scheme in {"http", "https"} else value
-        if path_value.startswith("/downloads/"):
-            relative_path = Path(unquote(path_value.removeprefix("/downloads/")))
-            try:
-                local_path = (DOWNLOAD_DIR / relative_path).resolve()
-                local_path.relative_to(DOWNLOAD_DIR.resolve())
-            except ValueError:
-                local_path = None
-            if local_path and local_path.is_file():
-                local_files.append(str(local_path))
-                continue
-        remote_urls.append(value)
-    return remote_urls, local_files
+    # Retain the tuple API, but references are always URLs, never local paths.
+    return [r2.legacy_url(str(url).strip()) for url in urls if str(url).strip()], []
 
 
 def build_proxies(proxy_url: str) -> dict[str, str] | None:
@@ -331,47 +327,25 @@ def build_proxies(proxy_url: str) -> dict[str, str] | None:
 
 
 async def save_uploaded_images(form) -> list[str]:
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    saved_paths: list[str] = []
+    urls: list[str] = []
     for upload in form.getlist("image_file"):
         filename = str(getattr(upload, "filename", "") or "").strip()
         if not filename:
             continue
-        suffix = Path(filename).suffix.lower() or ".png"
-        target = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
-        raw = await upload.read()
-        if not raw:
-            raise RuntimeError(f"上传的图片为空：{filename}")
-        target.write_bytes(raw)
-        saved_paths.append(str(target))
-    return saved_paths
-
-
-def normalize_public_media_base_url(value: str) -> str:
-    normalized = str(value or "").strip().rstrip("/")
-    parsed = urlparse(normalized)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(
-            status_code=400,
-            detail="本地参考素材需要配置有效的 HTTP(S) 公网素材地址",
-        )
-    return normalized
-
-
-def public_download_media_url(public_base_url: str, path: Path) -> str:
-    base_url = normalize_public_media_base_url(public_base_url)
-    try:
-        relative_path = path.resolve().relative_to(DOWNLOAD_DIR.resolve()).as_posix()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="参考素材不在下载目录中") from exc
-    return f"{base_url}/downloads/{quote(relative_path, safe='/')}"
+        try:
+            asset = await run_in_threadpool(store_reference_image,
+                iter(lambda: upload.file.read(64 * 1024), b""), filename)
+            urls.append(asset["url"])
+        finally:
+            await upload.close()
+    return urls
 
 
 async def save_reference_uploads(
     form,
     field_name: str,
     media_kind: str,
-    public_base_url: str,
+    public_base_url: str = "",
 ) -> tuple[list[str], list[str]]:
     uploads = [
         upload
@@ -380,8 +354,8 @@ async def save_reference_uploads(
     ]
     if not uploads:
         return [], []
-    base_url = normalize_public_media_base_url(public_base_url)
-    saved_paths: list[str] = []
+    del public_base_url  # Public addresses come exclusively from backend R2 config.
+    keys: list[str] = []
     urls: list[str] = []
     try:
         for upload in uploads:
@@ -395,39 +369,54 @@ async def save_reference_uploads(
             suffix = Path(filename).suffix.lower()
             if not suffix:
                 suffix = mimetypes.guess_extension(content_type) or ""
-            target = REFERENCE_MEDIA_DIR / f"{uuid.uuid4().hex}{suffix}"
-            size = 0
-            with target.open("wb") as output:
-                while True:
-                    chunk = await upload.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-                    size += len(chunk)
-            if size <= 0:
-                target.unlink(missing_ok=True)
-                raise HTTPException(status_code=400, detail=f"上传的{media_kind}文件为空：{filename}")
-            saved_paths.append(str(target))
-            urls.append(public_download_media_url(base_url, target))
+            if media_kind == "image":
+                asset = await run_in_threadpool(store_reference_image,
+                    iter(lambda: upload.file.read(64 * 1024), b""), filename)
+                keys.extend(asset["_object_keys"])
+            else:
+                key = r2.object_key(f"references/{media_kind}", f"{uuid.uuid4().hex}{suffix}")
+                asset = await run_in_threadpool(r2.upload_chunks,
+                    iter(lambda: upload.file.read(1024 * 1024), b""), key,
+                    content_type or f"{media_kind}/octet-stream")
+                keys.append(key)
+            urls.append(asset["url"])
     except Exception:
-        cleanup_files(saved_paths)
+        await run_in_threadpool(cleanup_objects, keys)
         raise
-    return saved_paths, urls
+    finally:
+        for upload in uploads:
+            await upload.close()
+    return keys, urls
 
 
-def public_reference_file_urls(
-    file_paths: list[str], public_base_url: str
-) -> list[str]:
-    if not file_paths:
-        return []
-    base_url = normalize_public_media_base_url(public_base_url)
-    urls: list[str] = []
-    for item in file_paths:
-        source = Path(item)
-        if not source.is_file():
-            raise HTTPException(status_code=400, detail=f"参考素材不存在：{source.name}")
-        urls.append(public_download_media_url(base_url, source))
-    return urls
+def cleanup_objects(keys: list[str]) -> None:
+    for key in keys:
+        try:
+            r2.delete(key)
+        except Exception:
+            logging.exception("Unable to clean up R2 object %s", key)
+
+
+def prepare_reference_urls(urls: list[str], media_kind: str, proxy_url: str = "") -> list[str]:
+    result = []
+    for value in urls:
+        value = r2.legacy_url(value)
+        validate_http_reference_urls([value], "参考素材")
+        if r2.key_from_url(value):
+            result.append(value)
+        elif media_kind == "image":
+            result.append(import_reference_image_url(value, proxy_url)["url"])
+        else:
+            with requests.get(value, stream=True, timeout=(15, 120),
+                              proxies=build_proxies(proxy_url)) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "").split(";", 1)[0]
+                suffix = Path(urlparse(value).path).suffix or mimetypes.guess_extension(content_type) or ".bin"
+                key = r2.object_key(f"references/{media_kind}", f"{uuid.uuid4().hex}{suffix}")
+                asset = r2.upload_chunks(response.iter_content(1024 * 1024), key,
+                                         content_type or "application/octet-stream")
+                result.append(asset["url"])
+    return result
 
 
 def validate_http_reference_urls(urls: list[str], label: str) -> None:
@@ -469,14 +458,6 @@ def validate_sora_v3_video_request(
         raise HTTPException(status_code=400, detail="Sora V3 参考素材合计最多 12 个")
     if audio_count and not image_count and not video_count:
         raise HTTPException(status_code=400, detail="参考音频必须搭配参考图片或参考视频")
-
-
-def cleanup_files(paths: list[str]) -> None:
-    for item in paths:
-        try:
-            Path(item).unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def now_label() -> str:
@@ -532,6 +513,7 @@ def db_update_task(task_id: str, **fields: Any) -> None:
         "remote_task_id", "status", "request_payload", "logs", "error", "raw",
         "local_url", "remote_url", "filename", "thumbnail_url",
         "thumbnail_filename", "started_at", "finished_at", "duration_seconds",
+        "object_key", "thumbnail_object_key", "content_type", "size", "sha256",
     }
     updates = []
     values = []
@@ -607,10 +589,18 @@ def db_task_to_client(row: sqlite3.Row, include_detail: bool = True) -> dict[str
             "thumbnail_url": thumbnail_url,
             "thumbnailUrl": thumbnail_url,
             "thumbnail_filename": row["thumbnail_filename"],
+            "object_key": row["object_key"],
+            "thumbnail_object_key": row["thumbnail_object_key"],
+            "content_type": row["content_type"],
+            "size": row["size"],
             "createdAt": row["created_at"],
         } if local_url else None,
         "remote_url": row["remote_url"],
         "filename": row["filename"],
+        "object_key": row["object_key"],
+        "thumbnail_object_key": row["thumbnail_object_key"],
+        "content_type": row["content_type"],
+        "size": row["size"],
         "thumbnail_filename": row["thumbnail_filename"],
         "logs": json_loads(row["logs"], []) if include_detail else [],
         "error": row["error"],
@@ -631,7 +621,8 @@ def db_get_task(task_id: str, include_detail: bool = True) -> dict[str, Any] | N
     columns = "*" if include_detail else (
         "id, remote_task_id, type, status, model, prompt, meta, "
         "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, "
-        "error, created_at, started_at, finished_at, duration_seconds, logs"
+        "error, created_at, started_at, finished_at, duration_seconds, logs, "
+        "object_key, thumbnail_object_key, content_type, size, sha256"
     )
     with config_connection() as conn:
         conn.row_factory = sqlite3.Row
@@ -664,6 +655,7 @@ def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all") ->
         rows = conn.execute(
             "SELECT id, remote_task_id, type, status, model, prompt, meta, "
             "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, "
+            "object_key, thumbnail_object_key, content_type, size, sha256, "
             "error, created_at, started_at, finished_at, duration_seconds "
             f"FROM media_tasks {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (*params, page_size, offset),
@@ -686,49 +678,45 @@ def choose_image_suffix(mime_type: str) -> str:
     return suffix or ".png"
 
 
-def public_download_url(path: Path) -> str:
-    try:
-        relative = path.relative_to(DOWNLOAD_DIR).as_posix()
-    except ValueError:
-        relative = path.name
-    return f"/downloads/{relative}"
-
-
-def save_image_thumbnail(source_path: Path, asset_id: str) -> dict[str, str] | None:
+def save_image_thumbnail(image_bytes: bytes, asset_id: str) -> dict[str, str] | None:
     try:
         from PIL import Image, ImageOps
 
-        THUMB_DIR.mkdir(parents=True, exist_ok=True)
-        thumb_path = THUMB_DIR / f"thumb_{asset_id}.jpg"
-        with Image.open(source_path) as image:
+        with Image.open(io.BytesIO(image_bytes)) as image:
             with image.convert("RGB") as rgb:
                 with ImageOps.fit(rgb, THUMBNAIL_SIZE, method=Image.Resampling.LANCZOS) as fitted:
-                    fitted.save(thumb_path, "JPEG", quality=82, optimize=True)
-        return {"thumbnail_url": public_download_url(thumb_path), "thumbnail_filename": thumb_path.name}
+                    output = io.BytesIO()
+                    fitted.save(output, "JPEG", quality=82, optimize=True)
     except Exception:
         return None
+    name = f"thumb_{asset_id}.jpg"
+    asset = r2.upload_bytes(output.getvalue(), r2.object_key("thumbnails", name), "image/jpeg")
+    return {"thumbnail_url": asset["url"], "thumbnail_filename": name,
+            "thumbnail_object_key": asset["object_key"]}
 
 
-def save_video_thumbnail(source_path: Path, asset_id: str) -> dict[str, str] | None:
-    THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    thumb_path = THUMB_DIR / f"thumb_{asset_id}.jpg"
+def save_video_thumbnail(source_url: str, asset_id: str) -> dict[str, str] | None:
     filters = "scale=480:270:force_original_aspect_ratio=increase,crop=480:270"
     for seek in ("1", "0"):
         try:
             result = subprocess.run(
                 [
-                    "ffmpeg", "-y", "-ss", seek, "-i", str(source_path),
-                    "-vf", filters, "-frames:v", "1", "-q:v", "4", str(thumb_path),
+                    "ffmpeg", "-nostdin", "-ss", seek, "-i", source_url,
+                    "-vf", filters, "-frames:v", "1", "-q:v", "4",
+                    "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
                 ],
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=30,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
-        if result.returncode == 0 and thumb_path.is_file() and thumb_path.stat().st_size > 0:
-            return {"thumbnail_url": public_download_url(thumb_path), "thumbnail_filename": thumb_path.name}
+        if result.returncode == 0 and result.stdout:
+            name = f"thumb_{asset_id}.jpg"
+            asset = r2.upload_bytes(result.stdout, r2.object_key("thumbnails", name), "image/jpeg")
+            return {"thumbnail_url": asset["url"], "thumbnail_filename": name,
+                    "thumbnail_object_key": asset["object_key"]}
     return None
 
 
@@ -736,51 +724,52 @@ def store_reference_image(chunks, name: str) -> dict[str, str]:
     from PIL import Image
 
     asset_id = uuid.uuid4().hex
-    target = REFERENCE_MEDIA_DIR / f"reference_{asset_id}.part"
-    thumb = THUMB_DIR / f"thumb_{asset_id}.jpg"
+    uploaded_keys = []
     try:
-        size = 0
-        with target.open("wb") as output:
-            for chunk in chunks:
-                size += len(chunk)
-                if size > REFERENCE_IMAGE_MAX_BYTES:
-                    raise HTTPException(400, "参考图片不能超过 20 MB")
-                output.write(chunk)
-        with Image.open(target) as image:
+        output = io.BytesIO()
+        for chunk in chunks:
+            if output.tell() + len(chunk) > REFERENCE_IMAGE_MAX_BYTES:
+                raise HTTPException(400, "参考图片不能超过 20 MB")
+            output.write(chunk)
+        data = output.getvalue()
+        with Image.open(io.BytesIO(data)) as image:
             image_format = image.format
             image.verify()
         suffix = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}.get(image_format)
         if not suffix:
             raise HTTPException(400, "仅支持 JPEG、PNG、WebP、GIF 图片")
-        destination = target.with_suffix(suffix)
-        target.rename(destination)
-        target = destination
-        thumbnail = save_image_thumbnail(target, asset_id)
+        thumbnail = save_image_thumbnail(data, asset_id)
         if not thumbnail:
             raise HTTPException(400, "图片无法解码或生成预览")
-        return {"id": asset_id, "name": name or target.name,
-                "url": public_download_url(target), "thumbnailUrl": thumbnail["thumbnail_url"]}
+        uploaded_keys.append(thumbnail["thumbnail_object_key"])
+        filename = f"reference_{asset_id}{suffix}"
+        asset = r2.upload_bytes(data, r2.object_key("references/image", filename),
+                                Image.MIME[image_format])
+        uploaded_keys.append(asset["object_key"])
+        return {"id": asset_id, "name": name or filename, "url": asset["url"],
+                "thumbnailUrl": thumbnail["thumbnail_url"], "_object_keys": uploaded_keys}
     except Exception as exc:
-        target.unlink(missing_ok=True)
-        thumb.unlink(missing_ok=True)
+        cleanup_objects(uploaded_keys)
+        if isinstance(exc, r2.R2Error):
+            raise
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(400, "参考图片无效或保存失败") from exc
 
 
 def import_reference_image_url(url: str, proxy_url: str = "") -> dict[str, str]:
-    # Resolve site-relative gallery references without downloading them again.
-    if url.startswith("/downloads/"):
-        _, files = split_reference_urls([url])
-        if not files:
-            raise HTTPException(404, "参考图片文件不存在")
-        source = Path(files[0])
-        asset_id = uuid.uuid4().hex
-        thumbnail = save_image_thumbnail(source, asset_id)
-        if not thumbnail:
+    url = r2.legacy_url(url)
+    key = r2.key_from_url(url)
+    if key:
+        metadata = r2.head(key)
+        if not metadata:
+            raise HTTPException(404, "R2 参考图片不存在")
+        if not metadata.get("ContentType", "").startswith("image/"):
             raise HTTPException(400, "该素材不是有效图片")
-        return {"id": asset_id, "name": source.name, "url": url,
-                "thumbnailUrl": thumbnail["thumbnail_url"]}
+        with config_connection() as conn:
+            row = conn.execute("SELECT thumbnail_url FROM media_tasks WHERE local_url = ? LIMIT 1", (url,)).fetchone()
+        return {"id": uuid.uuid4().hex, "name": Path(key).name, "url": url,
+                "thumbnailUrl": (row[0] if row else None) or url}
     if urlparse(url).scheme not in {"http", "https"} or not urlparse(url).netloc:
         raise HTTPException(400, "请输入完整的 HTTP(S) 图片地址")
     try:
@@ -822,9 +811,13 @@ async def import_reference_image(request: Request):
 def save_image_asset(image_bytes: bytes, mime_type: str, settings: dict[str, Any]) -> dict[str, Any]:
     asset_id = uuid.uuid4().hex
     suffix = choose_image_suffix(mime_type)
-    file_path = DOWNLOAD_DIR / f"image_{asset_id}{suffix}"
-    file_path.write_bytes(image_bytes)
-    thumbnail = save_image_thumbnail(file_path, asset_id) or {}
+    filename = f"image_{asset_id}{suffix}"
+    stored = r2.upload_bytes(image_bytes, r2.object_key("images", filename), mime_type)
+    try:
+        thumbnail = save_image_thumbnail(image_bytes, asset_id) or {}
+    except Exception:
+        cleanup_objects([stored["object_key"]])
+        raise
     model = str(settings.get("model") or "")
     meta = f"{settings.get('image_size')} · {settings.get('aspect_ratio')}"
     if image_runner.supports_openai_quality(model):
@@ -833,10 +826,10 @@ def save_image_asset(image_bytes: bytes, mime_type: str, settings: dict[str, Any
         "id": asset_id,
         "type": "image",
         "status": "completed",
-        "url": public_download_url(file_path),
-        "filename": file_path.name,
+        **stored,
         "thumbnail_url": thumbnail.get("thumbnail_url"),
         "thumbnail_filename": thumbnail.get("thumbnail_filename"),
+        "thumbnail_object_key": thumbnail.get("thumbnail_object_key"),
         "model": model,
         "prompt": str(settings.get("prompt") or ""),
         "meta": meta,
@@ -855,24 +848,28 @@ def save_video_asset(media_url: str, settings: dict[str, Any]) -> dict[str, Any]
     ) as response:
         response.raise_for_status()
         suffix = video_runner.choose_suffix(str(response.headers.get("content-type") or ""), media_url)
-        file_path = DOWNLOAD_DIR / f"video_{asset_id}{suffix}"
-        try:
-            with file_path.open("wb") as output:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    output.write(chunk)
-        except Exception:
-            file_path.unlink(missing_ok=True)
-            raise
-    thumbnail = save_video_thumbnail(file_path, asset_id) or {}
+        filename = f"video_{asset_id}{suffix}"
+        content_type = str(response.headers.get("content-type") or "").split(";", 1)[0]
+        content_type = content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        stored = r2.upload_chunks(response.iter_content(1024 * 1024),
+                                  r2.object_key("videos", filename), content_type,
+                                  expected_size=(int(response.headers["Content-Length"])
+                                      if response.headers.get("Content-Length") and not response.headers.get("Content-Encoding")
+                                      else None))
+    try:
+        thumbnail = save_video_thumbnail(stored["url"], asset_id) or {}
+    except Exception:
+        cleanup_objects([stored["object_key"]])
+        raise
     return {
         "id": asset_id,
         "type": "video",
         "status": "completed",
-        "url": public_download_url(file_path),
+        **stored,
         "remote_url": media_url,
-        "filename": file_path.name,
         "thumbnail_url": thumbnail.get("thumbnail_url"),
         "thumbnail_filename": thumbnail.get("thumbnail_filename"),
+        "thumbnail_object_key": thumbnail.get("thumbnail_object_key"),
         "model": str(settings.get("model") or ""),
         "prompt": str(settings.get("prompt") or ""),
         "meta": f"{settings.get('duration')}s · {settings.get('aspect_ratio')}",
@@ -975,6 +972,26 @@ def list_tasks(
     return db_list_tasks(page, page_size, type)
 
 
+@app.get("/api/task/{task_id}/download")
+def download_task_asset(task_id: str):
+    task = db_get_task(task_id, include_detail=False)
+    if not task or task["status"] != "completed" or not task["url"]:
+        raise HTTPException(404, "素材不存在")
+    key = task.get("object_key") or r2.key_from_url(r2.legacy_url(task["url"]))
+    if not key:
+        raise HTTPException(404, "素材尚未迁移到 R2")
+    response = r2.open_object(key)
+    body = response["Body"]
+    filename = task.get("filename") or Path(key).name
+    return StreamingResponse(
+        body.iter_chunks(chunk_size=1024 * 1024),
+        media_type=response.get("ContentType", "application/octet-stream"),
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+                 "Content-Length": str(response["ContentLength"])},
+        background=BackgroundTask(body.close),
+    )
+
+
 def run_image_task(internal_task_id: str, settings: dict):
     store = tasks_store[internal_task_id]
     store["status"] = "running"
@@ -993,7 +1010,7 @@ def run_image_task(internal_task_id: str, settings: dict):
         image_bytes, mime_type = image_runner.extract_inline_image(data, proxies=settings.get("proxies"))
         asset = save_image_asset(image_bytes, mime_type, settings)
         del image_bytes
-        store["logs"].append(f"已保存到 downloads/{asset['filename']}。")
+        store["logs"].append(f"已保存到 R2：{asset['filename']}。")
 
         store["status"] = "completed"
         store["image_url"] = asset["url"]
@@ -1007,6 +1024,7 @@ def run_image_task(internal_task_id: str, settings: dict):
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
+            **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
             logs=store["logs"],
         )
         db_mark_finished(internal_task_id, store, "completed")
@@ -1015,15 +1033,14 @@ def run_image_task(internal_task_id: str, settings: dict):
         store["error"] = str(e)
         store["logs"].append(f"错误：{str(e)}")
         db_mark_finished(internal_task_id, store, "error")
-    finally:
-        cleanup_files(list(settings.get("_temp_files") or []))
 
 
 @app.post("/api/image")
 async def generate_image(request: Request, background_tasks: BackgroundTasks):
     form = await request.form()
-    temp_files = await save_uploaded_images(form)
-    remote_urls, local_reference_files = split_reference_urls(form_urls(form))
+    uploaded_urls = await save_uploaded_images(form)
+    remote_urls, _ = split_reference_urls(form_urls(form))
+    remote_urls = await run_in_threadpool(prepare_reference_urls, remote_urls, "image", form_value(form, "proxy_url"))
     settings = {
         "base_url": form_value(form, "base_url", image_runner.DEFAULT_BASE_URL),
         "proxy_url": form_value(form, "proxy_url"),
@@ -1033,9 +1050,8 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
         "aspect_ratio": form_value(form, "aspect_ratio", image_runner.DEFAULT_ASPECT_RATIO),
         "image_size": form_value(form, "image_size", image_runner.DEFAULT_IMAGE_SIZE),
         "quality": form_value(form, "quality", image_runner.DEFAULT_OPENAI_QUALITY),
-        "image_url": remote_urls,
-        "image_file": temp_files + local_reference_files,
-        "_temp_files": temp_files,
+        "image_url": remote_urls + uploaded_urls,
+        "image_file": [],
     }
     settings["request_timeout"] = 600
     settings["proxies"] = build_proxies(settings.get("proxy_url", ""))
@@ -1082,10 +1098,10 @@ def run_video_task(internal_task_id: str, settings: dict):
             return
              
         media_url = video_runner.resolve_media_url(result)
-        store["logs"].append("正在下载视频到本地。")
+        store["logs"].append("正在流式转存视频到 R2。")
         db_update_task(internal_task_id, logs=store["logs"])
         asset = save_video_asset(media_url, settings)
-        store["logs"].append(f"已保存到 downloads/{asset['filename']}。")
+        store["logs"].append(f"已保存到 R2：{asset['filename']}。")
         store["status"] = "completed"
         store["media_url"] = asset["url"]
         store["remote_url"] = media_url
@@ -1099,6 +1115,7 @@ def run_video_task(internal_task_id: str, settings: dict):
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
+            **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
             logs=store["logs"],
         )
         db_mark_finished(internal_task_id, store, "completed")
@@ -1108,8 +1125,6 @@ def run_video_task(internal_task_id: str, settings: dict):
         store["error"] = str(e)
         store["logs"].append(f"错误：{str(e)}")
         db_mark_finished(internal_task_id, store, "error")
-    finally:
-        cleanup_files(list(settings.get("_temp_files") or []))
 
 @app.post("/api/video")
 async def generate_video(request: Request, background_tasks: BackgroundTasks):
@@ -1181,52 +1196,42 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
             has_end_frame=bool(form_value(form, "end_frame").strip()),
         )
 
-        public_base_url = form_value(form, "public_media_base_url").strip()
         new_reference_files: list[str] = []
         try:
             uploaded_image_paths, uploaded_image_urls = await save_reference_uploads(
-                form, "image_file", "image", public_base_url
+                form, "image_file", "image"
             )
             new_reference_files.extend(uploaded_image_paths)
             uploaded_video_paths, uploaded_video_urls = await save_reference_uploads(
-                form, "video_file", "video", public_base_url
+                form, "video_file", "video"
             )
             new_reference_files.extend(uploaded_video_paths)
             uploaded_audio_paths, uploaded_audio_urls = await save_reference_uploads(
-                form, "audio_file", "audio", public_base_url
+                form, "audio_file", "audio"
             )
             new_reference_files.extend(uploaded_audio_paths)
 
-            local_image_urls = public_reference_file_urls(
-                local_images, public_base_url
-            )
-            local_video_urls = public_reference_file_urls(
-                local_videos, public_base_url
-            )
-            local_audio_urls = public_reference_file_urls(
-                local_audios, public_base_url
-            )
+            remote_images = await run_in_threadpool(prepare_reference_urls, remote_images, "image", form_value(form, "proxy_url"))
+            remote_videos = await run_in_threadpool(prepare_reference_urls, remote_videos, "video", form_value(form, "proxy_url"))
+            remote_audios = await run_in_threadpool(prepare_reference_urls, remote_audios, "audio", form_value(form, "proxy_url"))
 
             image_urls = [
                 *remote_images,
-                *local_image_urls,
                 *uploaded_image_urls,
             ]
             video_urls = [
                 *remote_videos,
-                *local_video_urls,
                 *uploaded_video_urls,
             ]
             audio_urls = [
                 *remote_audios,
-                *local_audio_urls,
                 *uploaded_audio_urls,
             ]
             validate_http_reference_urls(image_urls, "参考图片")
             validate_http_reference_urls(video_urls, "参考视频")
             validate_http_reference_urls(audio_urls, "参考音频")
         except Exception:
-            cleanup_files(new_reference_files)
+            cleanup_objects(new_reference_files)
             raise
 
         media_settings = {
@@ -1239,24 +1244,26 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
             "video_url": video_urls,
             "audio_url": audio_urls,
             "generate_audio": form_bool(form, "generate_audio", True),
-            "_temp_files": [],
         }
         resolution = "720p"
     else:
-        legacy_temp_files = await save_uploaded_images(form)
-        remote_urls, local_reference_files = split_reference_urls(form_urls(form))
+        uploaded_urls = await save_uploaded_images(form)
+        remote_urls, _ = split_reference_urls(form_urls(form))
+        proxy_url = form_value(form, "proxy_url")
+        remote_urls = await run_in_threadpool(prepare_reference_urls, remote_urls, "image", proxy_url)
+        frames = {}
+        for field, kind in (("start_frame", "image"), ("end_frame", "image"), ("video_reference", "video")):
+            value = form_value(form, field).strip()
+            frames[field] = (await run_in_threadpool(prepare_reference_urls, [value], kind, proxy_url))[0] if value else ""
         media_settings = {
-            "start_frame": form_value(form, "start_frame"),
-            "end_frame": form_value(form, "end_frame"),
-            "video_reference": form_value(form, "video_reference"),
+            **frames,
             "video_reference_field": form_value(form, "video_reference_field")
             or "video_reference",
-            "image_url": remote_urls,
-            "image_file": legacy_temp_files + local_reference_files,
+            "image_url": remote_urls + uploaded_urls,
+            "image_file": [],
             "video_url": [],
             "audio_url": [],
             "generate_audio": form_bool(form, "generate_audio", True),
-            "_temp_files": legacy_temp_files,
         }
 
     settings = {

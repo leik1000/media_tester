@@ -1,4 +1,5 @@
 import tempfile
+import io
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -133,6 +134,7 @@ class _Upload:
         self.filename = filename
         self.content_type = content_type
         self._content = content
+        self.file = io.BytesIO(content)
         self._read = False
 
     async def read(self, _size: int):
@@ -140,6 +142,9 @@ class _Upload:
             return b""
         self._read = True
         return self._content
+
+    async def close(self):
+        self.file.close()
 
 
 class _Form:
@@ -151,7 +156,7 @@ class _Form:
 
 
 class ReferenceUploadTests(unittest.IsolatedAsyncioTestCase):
-    async def test_local_video_is_published_as_full_url(self):
+    async def test_video_is_uploaded_to_r2_without_public_server_configuration(self):
         form = _Form(
             {
                 "video_file": [
@@ -159,66 +164,33 @@ class ReferenceUploadTests(unittest.IsolatedAsyncioTestCase):
                 ]
             }
         )
-        with tempfile.TemporaryDirectory() as temp_dir:
-            download_dir = Path(temp_dir)
-            reference_dir = download_dir / "reference-media"
-            reference_dir.mkdir()
-            with (
-                patch.object(media_app, "DOWNLOAD_DIR", download_dir),
-                patch.object(media_app, "REFERENCE_MEDIA_DIR", reference_dir),
-            ):
-                paths, urls = await media_app.save_reference_uploads(
-                    form,
-                    "video_file",
-                    "video",
-                    "https://tester.example.com/",
-                )
+        def upload(chunks, key, content_type):
+            self.assertEqual(b"".join(chunks), b"video-bytes")
+            self.assertEqual(content_type, "video/mp4")
+            return {"url": "https://r2.example.com/reference.mp4", "object_key": key}
+        with patch.object(media_app.r2, "object_key", return_value="ref.mp4"), \
+             patch.object(media_app.r2, "upload_chunks", side_effect=upload), \
+             patch.object(media_app.Path, "open", side_effect=AssertionError("media touched disk")):
+            keys, urls = await media_app.save_reference_uploads(form, "video_file", "video")
+        self.assertEqual(keys, ["ref.mp4"])
+        self.assertEqual(urls, ["https://r2.example.com/reference.mp4"])
 
-            self.assertEqual(len(paths), 1)
-            self.assertEqual(len(urls), 1)
-            self.assertTrue(
-                urls[0].startswith(
-                    "https://tester.example.com/downloads/reference-media/"
-                )
-            )
-            self.assertTrue(urls[0].endswith(".mp4"))
-            self.assertEqual(Path(paths[0]).read_bytes(), b"video-bytes")
-
-    async def test_invalid_public_base_url_is_rejected(self):
-        form = _Form(
-            {"audio_file": [_Upload("reference.mp3", "audio/mpeg", b"audio")]}
-        )
-        with self.assertRaisesRegex(HTTPException, "公网素材地址"):
-            await media_app.save_reference_uploads(
-                form,
-                "audio_file",
-                "audio",
-                "http://",
-            )
+    async def test_wrong_media_kind_is_rejected_before_upload(self):
+        form = _Form({"audio_file": [_Upload("bad.png", "image/png", b"image")]})
+        with patch.object(media_app.r2, "upload_chunks") as upload:
+            with self.assertRaises(HTTPException):
+                await media_app.save_reference_uploads(form, "audio_file", "audio")
+        upload.assert_not_called()
 
 
 class ExistingReferenceTests(unittest.TestCase):
-    def test_generated_file_uses_original_download_without_copy(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            download_dir = Path(temp_dir)
-            source = download_dir / "image_original.png"
-            source.write_bytes(b"image-bytes")
-
-            with patch.object(media_app, "DOWNLOAD_DIR", download_dir):
-                remote_urls, local_files = media_app.split_reference_urls(
-                    ["/downloads/image_original.png"]
-                )
-                urls = media_app.public_reference_file_urls(
-                    local_files, "http://tester.example.com:5800"
-                )
-
-            self.assertEqual(remote_urls, [])
-            self.assertEqual(local_files, [str(source.resolve())])
-            self.assertEqual(
-                urls,
-                ["http://tester.example.com:5800/downloads/image_original.png"],
-            )
-            self.assertEqual(list(download_dir.iterdir()), [source])
+    def test_legacy_reference_maps_to_r2_without_reading_local_media(self):
+        with patch.object(media_app.r2, "settings", return_value={
+            "prefix": "media-tester", "public_base_url": "https://r2.example.com",
+        }), patch.object(media_app.Path, "is_file", side_effect=AssertionError("local reference lookup")):
+            urls, local_files = media_app.split_reference_urls(["/downloads/image_original.png"])
+        self.assertEqual(local_files, [])
+        self.assertEqual(urls, ["https://r2.example.com/media-tester/legacy/image_original.png"])
 
 
 if __name__ == "__main__":

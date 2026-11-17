@@ -1,7 +1,5 @@
 import io
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
@@ -12,62 +10,76 @@ import app as media_app
 
 class ReferenceImageTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        for name, path in (
-            ("DOWNLOAD_DIR", self.root),
-            ("REFERENCE_MEDIA_DIR", self.root / "reference-media"),
-            ("THUMB_DIR", self.root / "thumbs"),
-        ):
-            path.mkdir(exist_ok=True)
-            patcher = patch.object(media_app, name, path)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.objects = {}
+        self.config = patch.object(media_app.r2, "settings", return_value={
+            "prefix": "media-tester", "public_base_url": "https://media.example.com",
+        })
+        self.config.start()
+        self.addCleanup(self.config.stop)
+
+        def upload(data, key, content_type):
+            self.objects[key] = (data, content_type)
+            return {"url": media_app.r2.public_url(key), "object_key": key,
+                    "filename": key.rsplit("/", 1)[-1], "size": len(data)}
+
+        patcher = patch.object(media_app.r2, "upload_bytes", side_effect=upload)
+        self.upload = patcher.start()
+        self.addCleanup(patcher.stop)
         output = io.BytesIO()
         Image.new("RGB", (900, 600), "blue").save(output, "PNG")
         self.image = output.getvalue()
 
-    def test_upload_preserves_original_and_generates_thumbnail(self):
-        result = media_app.store_reference_image([self.image], "test.png")
-        original = self.root / result["url"].removeprefix("/downloads/")
-        thumbnail = self.root / result["thumbnailUrl"].removeprefix("/downloads/")
-        self.assertEqual(original.read_bytes(), self.image)
-        with Image.open(thumbnail) as image:
+    def test_upload_preserves_original_and_generates_r2_thumbnail_without_disk(self):
+        with patch.object(media_app.Path, "open", side_effect=AssertionError("media touched disk")):
+            result = media_app.store_reference_image([self.image], "test.png")
+        original_key = media_app.r2.key_from_url(result["url"])
+        thumb_key = media_app.r2.key_from_url(result["thumbnailUrl"])
+        self.assertEqual(self.objects[original_key][0], self.image)
+        with Image.open(io.BytesIO(self.objects[thumb_key][0])) as image:
             self.assertEqual(image.size, (480, 270))
         self.assertEqual(result["name"], "test.png")
 
-    def test_invalid_and_oversized_files_leave_no_partial_files(self):
+    def test_invalid_and_oversized_files_upload_nothing(self):
         for chunks, limit in (([b"not an image"], 100), ([self.image], 10)):
             with patch.object(media_app, "REFERENCE_IMAGE_MAX_BYTES", limit):
                 with self.assertRaises(HTTPException):
                     media_app.store_reference_image(chunks, "bad.png")
-            self.assertEqual(list((self.root / "reference-media").iterdir()), [])
-            self.assertEqual(list((self.root / "thumbs").iterdir()), [])
+            self.assertEqual(self.objects, {})
 
-    def test_url_download_is_streamed_and_stored_locally(self):
+    def test_url_download_is_streamed_and_stored_in_r2(self):
         response = MagicMock()
         response.__enter__.return_value = response
         response.iter_content.return_value = [self.image[:20], self.image[20:]]
         with patch.object(media_app.requests, "get", return_value=response) as get:
             result = media_app.import_reference_image_url("https://example.test/image.png")
         self.assertTrue(get.call_args.kwargs["stream"])
-        self.assertTrue(result["url"].startswith("/downloads/reference-media/"))
-        original = self.root / result["url"].removeprefix("/downloads/")
-        self.assertEqual(original.read_bytes(), self.image)
+        self.assertIn("/media-tester/references/image/", result["url"])
+        self.assertEqual(self.objects[media_app.r2.key_from_url(result["url"])][0], self.image)
 
-    def test_gallery_reference_does_not_download_or_replace_original(self):
-        (self.root / "gallery.png").write_bytes(self.image)
-        with patch.object(media_app.requests, "get") as get:
-            result = media_app.import_reference_image_url("/downloads/gallery.png")
+    def test_r2_gallery_reference_reuses_url_without_downloading(self):
+        url = "https://media.example.com/media-tester/images/gallery.png"
+        with patch.object(media_app.requests, "get") as get, \
+             patch.object(media_app.r2, "head", return_value={"ContentType": "image/png"}):
+            result = media_app.import_reference_image_url(url)
         get.assert_not_called()
-        self.assertEqual(result["url"], "/downloads/gallery.png")
-        self.assertEqual((self.root / "gallery.png").read_bytes(), self.image)
+        self.upload.assert_not_called()
+        self.assertEqual(result["url"], url)
 
     def test_missing_gallery_and_invalid_urls_are_rejected(self):
-        for url in ("/downloads/missing.png", "file:///etc/passwd", "invalid"):
-            with self.subTest(url=url), self.assertRaises(HTTPException):
-                media_app.import_reference_image_url(url)
+        with patch.object(media_app.r2, "head", return_value=None):
+            for url in ("/downloads/missing.png", "file:///etc/passwd", "invalid"):
+                with self.subTest(url=url), self.assertRaises(HTTPException):
+                    media_app.import_reference_image_url(url)
+
+    def test_original_upload_failure_removes_thumbnail_and_propagates_storage_error(self):
+        self.upload.side_effect = [
+            {"url": "https://media.example.com/thumb.jpg", "object_key": "thumb.jpg"},
+            media_app.r2.R2Error("unavailable"),
+        ]
+        with patch.object(media_app.r2, "delete") as delete:
+            with self.assertRaises(media_app.r2.R2Error):
+                media_app.store_reference_image([self.image], "test.png")
+        delete.assert_called_once_with("thumb.jpg")
 
 
 if __name__ == "__main__":

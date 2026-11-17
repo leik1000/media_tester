@@ -18,6 +18,9 @@ output resolution internally.
 
 Run:
 
+Copy `.env.example` to `.env` and fill in the R2 credentials before starting.
+R2 configuration is backend-only; credentials are never sent to the browser.
+
 Double click `start.bat` on Windows.
 Or manually via terminal:
 ```bash
@@ -42,9 +45,56 @@ docker compose up -d --build
 
 Then open `http://server-ip:5800`.
 
-Generated assets are saved under `downloads/`. Runtime settings, including API keys, are saved in `data/config.db`.
-The Compose file mounts `./downloads` and `./data` so generated assets and settings persist after container restarts.
-`/downloads/` is publicly readable without a login so external generation services can fetch reference media. Treat generated asset URLs as public. Generated images are referenced directly as `<public-media-base-url>/downloads/image_....png`; local reference uploads are stored once under `downloads/reference-media/`.
+Generated images, videos, thumbnails, and reference images/video/audio are stored
+in Cloudflare R2. Images and image edits use memory buffers; videos are streamed
+to multipart uploads with bounded memory. Video thumbnail extraction reads the
+R2 URL and writes JPEG bytes to a pipe. The application does not create media
+files in `downloads/` or `uploads/`. HTTP multipart parsing may use automatically
+cleaned request-scoped temporary buffers; these are not a media library.
+
+Reference images use R2 HTTPS URLs directly, including when reusing gallery
+images. External reference URLs are imported into R2. The frontend no longer
+requires a public address for the application server. Treat R2 asset URLs as
+public. Downloads stream from R2 through an authenticated attachment endpoint.
+Legacy `/downloads/...` URLs redirect to the corresponding R2 legacy object.
+
+Runtime settings, API keys, and task metadata are stored in `data/config.db`.
+Compose mounts only `./data`; it does not mount local media directories.
+
+R2 environment variables:
+
+```dotenv
+R2_ACCESS_KEY_ID=your-access-key
+R2_SECRET_ACCESS_KEY=your-secret-key
+R2_ENDPOINT=https://your-account.r2.cloudflarestorage.com
+R2_BUCKET=my-media
+R2_PUBLIC_BASE_URL=https://pixelhublabs.online
+R2_PREFIX=media-tester
+```
+
+### Migrate an existing installation
+
+Use the new image with the existing `downloads/` temporarily mounted at
+`/legacy-downloads`. Keep `data/` mounted at `/app/data` and inject `.env`.
+The tool uploads to `media-tester/legacy/`, checkpoints a resumable manifest,
+and verifies SHA-256 through public URLs when `--verify-public` is supplied.
+
+```bash
+python tools/migrate_to_r2.py --phase upload --source /legacy-downloads --verify-public
+# Stop the web process before finalizing. A timestamped SQLite backup is made.
+python tools/migrate_to_r2.py --phase finalize --source /legacy-downloads --verify-public
+python tools/migrate_to_r2.py --phase verify
+```
+
+Finalization updates task media/thumbnail URLs, saved reference selections and
+historical request URLs. Duplicated embedded media in diagnostics is summarized,
+then SQLite is compacted. The backup preserves the original database. Source
+media is never deleted by this tool. After validation it can be retained in an
+offline backup; the running application does not need it.
+
+Run `python tools/verify_r2.py` to exercise real image/reference/thumbnail storage,
+9 MiB multipart uploads, and (when FFmpeg is available) real MP4 streaming,
+thumbnail extraction and Range reads. Test objects are removed automatically.
 
 Files:
 
