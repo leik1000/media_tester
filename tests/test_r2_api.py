@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 
 import app
 
@@ -43,6 +43,38 @@ class R2ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settings["image_url"], [self.url])
         payload = app.image_runner.build_payload(settings)
         self.assertEqual(payload["contents"][0]["parts"][1]["fileData"]["fileUri"], self.url)
+
+    async def test_nano_banana_2_1_accepts_fourteen_references_and_defaults_to_2k(self):
+        refs = [f"{self.url}?ref={index}" for index in range(14)]
+        request = SimpleNamespace(form=AsyncMock(return_value=Form(
+            model="gemini-nano-banana-2.1", image_url=refs, aspect_ratio="auto",
+        )))
+        background = BackgroundTasks()
+        with patch.object(app.requests, "get", side_effect=AssertionError("R2 reference was downloaded again")):
+            await app.generate_image(request, background)
+        settings = background.tasks[0].args[1]
+        self.assertEqual(settings["image_size"], "2K")
+        self.assertEqual(settings["image_url"], refs)
+        self.assertEqual(settings["aspect_ratio"], "auto")
+
+    async def test_nano_banana_2_1_rejects_invalid_settings_before_storing_references(self):
+        for changes, message in (({"image_size": "512"}, "1K"), ({"aspect_ratio": "9:21"}, "比例"), ({}, "14 张")):
+            with self.subTest(changes=changes):
+                upload = SimpleNamespace(filename="ref.png", close=AsyncMock())
+                form = Form(model="gemini-nano-banana-2.1", image_file=[upload],
+                            image_url=[f"{self.url}?ref={index}" for index in range(14)], **changes)
+                request = SimpleNamespace(form=AsyncMock(return_value=form))
+                background = BackgroundTasks()
+                with patch.object(app, "save_uploaded_images", new_callable=AsyncMock) as save, \
+                     patch.object(app, "prepare_reference_urls") as prepare, \
+                     self.assertRaises(HTTPException) as error:
+                    await app.generate_image(request, background)
+                self.assertEqual(error.exception.status_code, 400)
+                self.assertIn(message, error.exception.detail)
+                save.assert_not_awaited()
+                prepare.assert_not_called()
+                upload.close.assert_awaited_once()
+                self.assertFalse(background.tasks)
 
     async def test_sora_video_upload_works_without_app_public_base_url(self):
         upload = SimpleNamespace(filename="reference.mp4", content_type="video/mp4",

@@ -19,10 +19,13 @@ DEFAULT_IMAGE_SIZE = "2K"
 DEFAULT_REQUEST_TIMEOUT = 500
 DEFAULT_OUT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_NAME = "gemini_image_test_result"
+NANO_BANANA_2_1_MODEL = "gemini-nano-banana-2.1"
+NANO_BANANA_2_1_MAX_REFERENCES = 14
 MODEL_OPTIONS = [
     "gemini-3-pro-image-preview",
     "gemini-3.1-flash-image-preview",
     "gemini-3.1-flash-lite-image",
+    NANO_BANANA_2_1_MODEL,
     "gpt-image-2",
     "gpt-image-2.5-flare",
     "gpt-image-2.5-sunburst",

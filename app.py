@@ -1038,9 +1038,7 @@ def run_image_task(internal_task_id: str, settings: dict):
 @app.post("/api/image")
 async def generate_image(request: Request, background_tasks: BackgroundTasks):
     form = await request.form()
-    uploaded_urls = await save_uploaded_images(form)
-    remote_urls, _ = split_reference_urls(form_urls(form))
-    remote_urls = await run_in_threadpool(prepare_reference_urls, remote_urls, "image", form_value(form, "proxy_url"))
+    reference_urls = form_urls(form)
     settings = {
         "base_url": form_value(form, "base_url", image_runner.DEFAULT_BASE_URL),
         "proxy_url": form_value(form, "proxy_url"),
@@ -1050,9 +1048,27 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
         "aspect_ratio": form_value(form, "aspect_ratio", image_runner.DEFAULT_ASPECT_RATIO),
         "image_size": form_value(form, "image_size", image_runner.DEFAULT_IMAGE_SIZE),
         "quality": form_value(form, "quality", image_runner.DEFAULT_OPENAI_QUALITY),
-        "image_url": remote_urls + uploaded_urls,
-        "image_file": [],
     }
+    if settings["model"] == image_runner.NANO_BANANA_2_1_MODEL:
+        uploads = [item for item in form.getlist("image_file") if str(getattr(item, "filename", "") or "").strip()]
+        limit = image_runner.NANO_BANANA_2_1_MAX_REFERENCES
+        error = None
+        if settings["aspect_ratio"] not in image_runner.ASPECT_RATIO_OPTIONS:
+            error = "Nano Banana 2.1 不支持该图片比例"
+        elif settings["image_size"] not in image_runner.IMAGE_SIZE_OPTIONS:
+            error = "Nano Banana 2.1 仅支持 1K、2K、4K 尺寸"
+        elif len(reference_urls) + len(uploads) > limit:
+            error = f"Nano Banana 2.1 最多支持 {limit} 张参考图"
+        if error:
+            for upload in uploads:
+                await upload.close()
+            raise HTTPException(status_code=400, detail=error)
+
+    uploaded_urls = await save_uploaded_images(form)
+    remote_urls, _ = split_reference_urls(reference_urls)
+    remote_urls = await run_in_threadpool(prepare_reference_urls, remote_urls, "image", settings["proxy_url"])
+    settings["image_url"] = remote_urls + uploaded_urls
+    settings["image_file"] = []
     settings["request_timeout"] = 600
     settings["proxies"] = build_proxies(settings.get("proxy_url", ""))
 

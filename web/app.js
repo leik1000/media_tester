@@ -88,18 +88,24 @@ const IMAGE_QUALITY_LABELS = { low: '低', medium: '中', high: '高', xhigh: '�
 const BASE_IMAGE_RATIOS = ['1:1', '4:3', '3:4', '5:4', '4:5', '3:2', '2:3', '16:9', '9:16', '21:9'];
 const SEEDREAM_IMAGE_RATIOS = ['9:21', '9:16', '2:3', '3:4', '1:1', '4:3', '3:2', '16:9', '21:9'];
 const GEMINI_LITE_IMAGE_RATIOS = ['8:1', '4:1', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1'];
+const GEMINI_EXTENDED_IMAGE_RATIOS = ['auto', ...BASE_IMAGE_RATIOS, '1:4', '4:1', '1:8', '8:1'];
 const IMAGE_MODEL_CAPS = {
     'gemini-3-pro-image-preview': {
         ratios: ['auto', ...BASE_IMAGE_RATIOS],
         sizes: IMAGE_SIZE_OPTIONS,
     },
     'gemini-3.1-flash-image-preview': {
-        ratios: ['auto', ...BASE_IMAGE_RATIOS, '1:4', '4:1', '1:8', '8:1'],
+        ratios: GEMINI_EXTENDED_IMAGE_RATIOS,
         sizes: IMAGE_SIZE_OPTIONS,
     },
     'gemini-3.1-flash-lite-image': {
         ratios: GEMINI_LITE_IMAGE_RATIOS,
         sizes: ['1K'],
+    },
+    'gemini-nano-banana-2.1': {
+        ratios: GEMINI_EXTENDED_IMAGE_RATIOS,
+        sizes: IMAGE_SIZE_OPTIONS,
+        maxRefs: 14,
     },
     'gpt-image-2': {
         ratios: BASE_IMAGE_RATIOS,
@@ -206,6 +212,7 @@ const app = createApp({
             gemini3ProImageApiKey: '',
             gemini31FlashImageApiKey: '',
             gemini31FlashLiteImageApiKey: '',
+            geminiNanoBanana21ApiKey: '',
             videoApiKeys: Object.fromEntries(Object.keys(VIDEO_MODEL_CAPS).map(model => [model, '']))
         });
 
@@ -386,6 +393,7 @@ const app = createApp({
             gemini3ProImageApiKey: config.gemini3ProImageApiKey,
             gemini31FlashImageApiKey: config.gemini31FlashImageApiKey,
             gemini31FlashLiteImageApiKey: config.gemini31FlashLiteImageApiKey,
+            geminiNanoBanana21ApiKey: config.geminiNanoBanana21ApiKey,
             videoApiKeys: { ...config.videoApiKeys },
         });
 
@@ -424,7 +432,7 @@ const app = createApp({
 
         const applySavedConfig = (savedData) => {
             const savedConfig = savedData.config || {};
-            ['baseUrl', 'enableProxy', 'proxyUrl', 'gptImage2ApiKey', 'gptImage25FlareApiKey', 'gptImage25SunburstApiKey', 'gptImage25FlareMaxApiKey', 'gptImage25SunburstMaxApiKey', 'seedreamImageApiKey', 'gemini3ProImageApiKey', 'gemini31FlashImageApiKey', 'gemini31FlashLiteImageApiKey'].forEach(key => {
+            ['baseUrl', 'enableProxy', 'proxyUrl', 'gptImage2ApiKey', 'gptImage25FlareApiKey', 'gptImage25SunburstApiKey', 'gptImage25FlareMaxApiKey', 'gptImage25SunburstMaxApiKey', 'seedreamImageApiKey', 'gemini3ProImageApiKey', 'gemini31FlashImageApiKey', 'gemini31FlashLiteImageApiKey', 'geminiNanoBanana21ApiKey'].forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(savedConfig, key)) {
                     config[key] = savedConfig[key];
                 }
@@ -562,6 +570,7 @@ const app = createApp({
                 'gemini-3-pro-image-preview': config.gemini3ProImageApiKey,
                 'gemini-3.1-flash-image-preview': config.gemini31FlashImageApiKey,
                 'gemini-3.1-flash-lite-image': config.gemini31FlashLiteImageApiKey,
+                'gemini-nano-banana-2.1': config.geminiNanoBanana21ApiKey,
             };
             return keyByModel[model] || '';
         };
@@ -890,6 +899,10 @@ const app = createApp({
 
             try {
                 validateReferenceImages('image');
+                const limit = currentImageCapability.value.maxRefs;
+                if (limit && referenceImages.image.length > limit) {
+                    throw new Error(`当前模型最多支持 ${limit} 张参考图。`);
+                }
                 const payload = new FormData();
                 appendCommonTaskFields(payload, image, resolveImageApiKey(image.model));
                 payload.append('image_size', image.size);
@@ -899,7 +912,7 @@ const app = createApp({
 
                 const res = await fetch('/api/image', { method: 'POST', body: payload });
                 const data = await res.json();
-                if (!res.ok) throw new Error(data.message || '图片任务启动失败');
+                if (!res.ok) throw new Error(data.message || data.detail || '图片任务启动失败');
 
                 updateResult(placeholder.id, {
                     taskId: data.internal_task_id,
