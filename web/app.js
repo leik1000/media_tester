@@ -250,8 +250,6 @@ const app = createApp({
             aspectRatio: '16:9',
             resolution: '720p',
             duration: 4,
-            createPath: '/v1/videos',
-            statusPath: '/v1/videos/{task_id}',
             startFrame: '',
             endFrame: '',
             videoReference: '',
@@ -999,8 +997,6 @@ const app = createApp({
                 if (videoSupportsResolution.value && video.resolution) {
                     payload.append('resolution', video.resolution);
                 }
-                payload.append('create_path', video.createPath);
-                payload.append('status_path', video.statusPath);
                 if (cap.supportsStartEnd) {
                     if (video.startFrame.trim()) payload.append('start_frame', video.startFrame.trim());
                     if (video.endFrame.trim()) payload.append('end_frame', video.endFrame.trim());

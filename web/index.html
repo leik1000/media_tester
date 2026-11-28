@@ -257,16 +257,6 @@
                                 <input type="number" class="glass-input text-sm" v-model.number="video.duration" :min="videoDurationMin" :max="videoDurationMax">
                             </template>
                         </div>
-                        <div class="flex gap-4">
-                            <div class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">创建路径</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.createPath">
-                            </div>
-                            <div class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">状态路径</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.statusPath">
-                            </div>
-                        </div>
                         <reference-images :items="referenceImages.video" :limit="currentVideoCapability.maxRefs"
                             @files="addReferenceFiles('video', $event)" @urls="addReferenceUrls('video', $event)"
                             @drop="onReferenceDrop($event, 'video')" @remove="removeReference('video', $event)"
