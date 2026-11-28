@@ -1308,7 +1308,7 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
     settings["request_timeout"] = 600
     settings["proxies"] = build_proxies(settings.get("proxy_url", ""))
     settings["poll_interval"] = 10.0
-    settings["timeout"] = 600
+    settings["timeout"] = video_runner.DEFAULT_TIMEOUT_SECONDS
     settings["reference_format"] = "array"
     settings["reference_field"] = "image_urls"
     settings["extra_field"] = []

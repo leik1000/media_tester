@@ -20,7 +20,7 @@ DEFAULT_MODEL = "sora2"
 DEFAULT_PROMPT = "A cinematic hummingbird flying through a sunlit garden"
 DEFAULT_ASPECT_RATIO = "16:9"
 DEFAULT_DURATION = 4
-DEFAULT_TIMEOUT_SECONDS = 600
+DEFAULT_TIMEOUT_SECONDS = 30 * 60
 DEFAULT_POLL_INTERVAL = 10.0
 DEFAULT_REQUEST_TIMEOUT = 600
 DEFAULT_OUT_DIR = Path(__file__).resolve().parent
@@ -399,10 +399,13 @@ def extract_task_id(data: dict[str, Any]) -> str:
 
 
 def poll_task(settings: dict[str, Any], task_id: str) -> dict[str, Any]:
-    started_at = time.time()
+    deadline = time.monotonic() + int(settings["timeout"])
     poll_count = 0
     headers = build_headers(str(settings.get("api_key") or ""))
     while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"task {task_id} timed out after {settings['timeout']}s")
         poll_count += 1
         status_path = str(settings["status_path"]).format(task_id=task_id)
         url = f"{settings['base_url']}{status_path}"
@@ -410,16 +413,14 @@ def poll_task(settings: dict[str, Any], task_id: str) -> dict[str, Any]:
             "GET",
             url,
             headers=headers,
-            timeout=int(settings["request_timeout"]),
+            timeout=min(int(settings["request_timeout"]), remaining),
             proxies=settings.get("proxies"),
         )
         status = str(data.get("status") or "").strip().lower()
         print(f"[poll #{poll_count}] status={status or 'unknown'}")
         if status in {"completed", "failed"}:
             return data
-        if time.time() - started_at > int(settings["timeout"]):
-            raise RuntimeError(f"task {task_id} timed out after {settings['timeout']}s")
-        time.sleep(float(settings["poll_interval"]))
+        time.sleep(min(float(settings["poll_interval"]), max(0, deadline - time.monotonic())))
 
 
 def resolve_media_url(data: dict[str, Any]) -> str:
