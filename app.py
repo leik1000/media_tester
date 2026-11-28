@@ -1158,7 +1158,7 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
     ).strip()
     resolution = form_value(form, "resolution").strip()
 
-    if model in SORA_V3_MODELS:
+    if model in SORA_V3_MODELS or model == "sd2.5-cc":
         image_values = form_media_urls(
             form,
             "image_url",
@@ -1200,6 +1200,14 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
             for item in form.getlist("audio_file")
             if str(getattr(item, "filename", "") or "").strip()
         )
+        if model == "sd2.5-cc":
+            resolution = resolution or "480p"
+            if aspect_ratio not in SORA_V3_RATIOS or resolution not in {"480p", "720p", "1080p", "4K"} or not 5 <= duration <= 30:
+                raise HTTPException(400, "sd2.5-cc 视频比例、分辨率或时长不受支持（5–30 秒）")
+            if local_images or local_videos or local_audios:
+                raise HTTPException(400, "请上传参考文件或提供 HTTP(S) 素材地址")
+            if len(remote_images) + image_upload_count > 30 or len(remote_videos) + video_upload_count > 10 or len(remote_audios) + audio_upload_count > 10:
+                raise HTTPException(400, "sd2.5-cc 最多支持 30 张图片、10 个视频和 10 个音频")
         validate_sora_v3_video_request(
             model=model,
             aspect_ratio=aspect_ratio,
@@ -1261,7 +1269,8 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
             "audio_url": audio_urls,
             "generate_audio": form_bool(form, "generate_audio", True),
         }
-        resolution = "720p"
+        if model in SORA_V3_MODELS:
+            resolution = "720p"
     else:
         uploaded_urls = await save_uploaded_images(form)
         remote_urls, _ = split_reference_urls(form_urls(form))

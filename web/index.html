@@ -304,7 +304,7 @@
                                 <span>素材合计：{{ totalVideoMediaReferenceCount }} / {{ currentVideoCapability.maxTotalRefs }}</span>
                             </div>
                         </div>
-                        <label v-if="currentVideoCapability.usesReferenceUrlArrays" class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
+                        <label v-if="currentVideoCapability.usesReferenceUrlArrays && video.model !== 'sd2.5-cc'" class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
                             <input type="checkbox" v-model="video.generateAudio" class="h-4 w-4 accent-indigo-500">
                             <span>生成音频</span>
                         </label>
@@ -586,6 +586,6 @@
         @keyframes shimmer { 100% { transform: translateX(100%); } }
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
-    <script src="/static/app.js?v=20261119-nano-banana-2-1"></script>
+    <script src="/static/app.js?v=20261128-sd25"></script>
 </body>
 </html>

@@ -309,6 +309,20 @@ def build_payload(settings: dict[str, Any]) -> dict[str, Any]:
         payload["seconds"] = settings["seconds"]
     if settings.get("resolution"):
         payload["resolution"] = settings["resolution"]
+    if settings["model"] == "sd2.5-cc":
+        if settings.get("image_file"):
+            raise ValueError("Publish reference files as HTTP(S) URLs first")
+        references = [
+            {"role": role, "url": url}
+            for role in ("image", "video", "audio")
+            for url in resolve_reference_urls(settings, role + "_url")
+        ]
+        payload.pop("duration", None)
+        payload.pop("size", None)
+        payload["seconds"] = int(settings.get("seconds") or settings["duration"])
+        payload["video"] = {"version": 1, "mode": "reference" if references else "text", "references": references}
+        payload.update(parse_extra_fields(settings["extra_field"]))
+        return payload
     is_sora_v3 = str(settings.get("model") or "").strip() in {
         "sora-v3-pro",
         "sora-v3-fast",

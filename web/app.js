@@ -11,6 +11,14 @@ window.fetch = async (...args) => {
 };
 
 const VIDEO_MODEL_CAPS = {
+    'sd2.5-cc': {
+        ratios: ['16:9', '21:9', '4:3', '1:1', '3:4', '9:16'],
+        resolutions: ['480p', '720p', '1080p', '4K'],
+        durationRange: [5, 30],
+        maxRefs: 30, maxVideoRefs: 10, maxAudioRefs: 10, maxTotalRefs: 50,
+        supportsVideoReference: true, supportsAudioReference: true,
+        usesReferenceUrlArrays: true, referenceAudioStandalone: true,
+    },
     'kling-video-3.0': {
         ratios: ['1:1', '16:9', '9:16'],
         resolutions: ['720p', '1080p'],
@@ -981,7 +989,7 @@ const app = createApp({
                     if (totalVideoMediaReferenceCount.value > cap.maxTotalRefs) {
                         throw new Error(`当前模型的参考素材合计最多 ${cap.maxTotalRefs} 个。`);
                     }
-                    if (audioCount > 0 && imageCount === 0 && videoCount === 0) {
+                    if (!cap.referenceAudioStandalone && audioCount > 0 && imageCount === 0 && videoCount === 0) {
                         throw new Error('参考音频必须搭配至少一张参考图片或一个参考视频。');
                     }
                 }
@@ -1006,7 +1014,7 @@ const app = createApp({
                     });
                     videoReferenceFiles.value.forEach(file => payload.append('video_file', file));
                     audioReferenceFiles.value.forEach(file => payload.append('audio_file', file));
-                    payload.append('generate_audio', video.generateAudio ? 'true' : 'false');
+                    if (video.model !== 'sd2.5-cc') payload.append('generate_audio', video.generateAudio ? 'true' : 'false');
                 } else if (cap.supportsVideoReference && video.videoReference.trim()) {
                     payload.append('video_reference', video.videoReference.trim());
                     payload.append('video_reference_field', cap.videoReferenceField || 'video_reference');

@@ -43,6 +43,13 @@ def _sora_settings(**overrides):
 
 
 class VideoPayloadTests(unittest.TestCase):
+    def test_sd25_payload_modes(self):
+        settings = _sora_settings(model="sd2.5-cc", resolution="4K", image_url=[], video_url=[], audio_url=[])
+        payload = video_runner.build_payload(settings)
+        self.assertEqual(payload, {"model": "sd2.5-cc", "prompt": "test prompt", "aspect_ratio": "16:9", "resolution": "4K", "seconds": 8, "video": {"version": 1, "mode": "text", "references": []}})
+        settings.update(image_url=["https://example.com/i.png"], audio_url=["https://example.com/a.mp3"])
+        self.assertEqual(video_runner.build_payload(settings)["video"], {"version": 1, "mode": "reference", "references": [{"role": "image", "url": settings["image_url"][0]}, {"role": "audio", "url": settings["audio_url"][0]}]})
+
     def test_sora_v3_uses_url_arrays_without_legacy_fields(self):
         payload = video_runner.build_payload(_sora_settings())
 
