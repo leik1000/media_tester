@@ -97,6 +97,12 @@ const BASE_IMAGE_RATIOS = ['1:1', '4:3', '3:4', '5:4', '4:5', '3:2', '2:3', '16:
 const SEEDREAM_IMAGE_RATIOS = ['9:21', '9:16', '2:3', '3:4', '1:1', '4:3', '3:2', '16:9', '21:9'];
 const GEMINI_LITE_IMAGE_RATIOS = ['8:1', '4:1', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1'];
 const GEMINI_EXTENDED_IMAGE_RATIOS = ['auto', ...BASE_IMAGE_RATIOS, '1:4', '4:1', '1:8', '8:1'];
+const GPT_IMAGE_26_CAPS = {
+    ratios: ['1:1', '3:1', '21:9', '16:9', '3:2', '4:3', '6:5', '4:5', '3:4', '2:3', '9:16', '1:3'],
+    sizes: IMAGE_SIZE_OPTIONS,
+    supportsQuality: true,
+    maxRefs: 16,
+};
 const IMAGE_MODEL_CAPS = {
     'gemini-3-pro-image-preview': {
         ratios: ['auto', ...BASE_IMAGE_RATIOS],
@@ -124,11 +130,13 @@ const IMAGE_MODEL_CAPS = {
         ratios: BASE_IMAGE_RATIOS,
         sizes: IMAGE_SIZE_OPTIONS,
         supportsQuality: true,
+        invalidQualityFallback: 'high',
     },
     'gpt-image-2.5-sunburst': {
         ratios: BASE_IMAGE_RATIOS,
         sizes: IMAGE_SIZE_OPTIONS,
         supportsQuality: true,
+        invalidQualityFallback: 'high',
     },
     'seedream-5-pro': {
         ratios: SEEDREAM_IMAGE_RATIOS,
@@ -146,6 +154,10 @@ const IMAGE_MODEL_CAPS = {
         supportsQuality: true,
         qualities: IMAGE_MAX_QUALITY_OPTIONS,
     },
+    'gpt-image-2.6-flare': { ...GPT_IMAGE_26_CAPS, invalidQualityFallback: 'high' },
+    'gpt-image-2.6-sunburst': { ...GPT_IMAGE_26_CAPS, invalidQualityFallback: 'high' },
+    'gpt-image-2.6-flare-max': { ...GPT_IMAGE_26_CAPS, qualities: IMAGE_MAX_QUALITY_OPTIONS },
+    'gpt-image-2.6-sunburst-max': { ...GPT_IMAGE_26_CAPS, qualities: IMAGE_MAX_QUALITY_OPTIONS },
 };
 
 const app = createApp({
@@ -216,6 +228,10 @@ const app = createApp({
             gptImage25SunburstApiKey: '',
             gptImage25FlareMaxApiKey: '',
             gptImage25SunburstMaxApiKey: '',
+            gptImage26FlareApiKey: '',
+            gptImage26SunburstApiKey: '',
+            gptImage26FlareMaxApiKey: '',
+            gptImage26SunburstMaxApiKey: '',
             seedreamImageApiKey: '',
             gemini3ProImageApiKey: '',
             gemini31FlashImageApiKey: '',
@@ -282,7 +298,7 @@ const app = createApp({
             const sizes = cap.sizes || IMAGE_SIZE_OPTIONS;
             if (!sizes.includes(image.size)) image.size = defaultImageSize(sizes);
             if (imageSupportsQuality.value && !imageQualityOptions.value.includes(image.quality)) {
-                image.quality = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(image.model) ? 'high' : 'medium';
+                image.quality = cap.invalidQualityFallback || 'medium';
             }
         };
 
@@ -395,6 +411,10 @@ const app = createApp({
             gptImage25SunburstApiKey: config.gptImage25SunburstApiKey,
             gptImage25FlareMaxApiKey: config.gptImage25FlareMaxApiKey,
             gptImage25SunburstMaxApiKey: config.gptImage25SunburstMaxApiKey,
+            gptImage26FlareApiKey: config.gptImage26FlareApiKey,
+            gptImage26SunburstApiKey: config.gptImage26SunburstApiKey,
+            gptImage26FlareMaxApiKey: config.gptImage26FlareMaxApiKey,
+            gptImage26SunburstMaxApiKey: config.gptImage26SunburstMaxApiKey,
             seedreamImageApiKey: config.seedreamImageApiKey,
             gemini3ProImageApiKey: config.gemini3ProImageApiKey,
             gemini31FlashImageApiKey: config.gemini31FlashImageApiKey,
@@ -438,7 +458,7 @@ const app = createApp({
 
         const applySavedConfig = (savedData) => {
             const savedConfig = savedData.config || {};
-            ['baseUrl', 'enableProxy', 'proxyUrl', 'gptImage2ApiKey', 'gptImage25FlareApiKey', 'gptImage25SunburstApiKey', 'gptImage25FlareMaxApiKey', 'gptImage25SunburstMaxApiKey', 'seedreamImageApiKey', 'gemini3ProImageApiKey', 'gemini31FlashImageApiKey', 'gemini31FlashLiteImageApiKey', 'geminiNanoBanana21ApiKey'].forEach(key => {
+            Object.keys(config).filter(key => key !== 'videoApiKeys').forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(savedConfig, key)) {
                     config[key] = savedConfig[key];
                 }
@@ -572,6 +592,10 @@ const app = createApp({
                 'gpt-image-2.5-sunburst': config.gptImage25SunburstApiKey,
                 'gpt-image-2.5-flare-max': config.gptImage25FlareMaxApiKey,
                 'gpt-image-2.5-sunburst-max': config.gptImage25SunburstMaxApiKey,
+                'gpt-image-2.6-flare': config.gptImage26FlareApiKey,
+                'gpt-image-2.6-sunburst': config.gptImage26SunburstApiKey,
+                'gpt-image-2.6-flare-max': config.gptImage26FlareMaxApiKey,
+                'gpt-image-2.6-sunburst-max': config.gptImage26SunburstMaxApiKey,
                 'seedream-5-pro': config.seedreamImageApiKey,
                 'gemini-3-pro-image-preview': config.gemini3ProImageApiKey,
                 'gemini-3.1-flash-image-preview': config.gemini31FlashImageApiKey,

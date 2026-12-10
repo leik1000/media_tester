@@ -21,6 +21,13 @@ DEFAULT_OUT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_NAME = "gemini_image_test_result"
 NANO_BANANA_2_1_MODEL = "gemini-nano-banana-2.1"
 NANO_BANANA_2_1_MAX_REFERENCES = 14
+GPT_IMAGE_2_6_STANDARD_MODELS = ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+GPT_IMAGE_2_6_MAX_MODELS = tuple(f"{model}-max" for model in GPT_IMAGE_2_6_STANDARD_MODELS)
+GPT_IMAGE_2_6_MODELS = {*GPT_IMAGE_2_6_STANDARD_MODELS, *GPT_IMAGE_2_6_MAX_MODELS}
+GPT_IMAGE_2_6_RATIOS = {
+    "3:1", "21:9", "16:9", "3:2", "4:3", "6:5", "1:1", "4:5", "3:4", "2:3", "9:16", "1:3",
+}
+GPT_IMAGE_2_6_MAX_REFERENCES = 16
 MODEL_OPTIONS = [
     "gemini-3-pro-image-preview",
     "gemini-3.1-flash-image-preview",
@@ -31,6 +38,8 @@ MODEL_OPTIONS = [
     "gpt-image-2.5-sunburst",
     "gpt-image-2.5-flare-max",
     "gpt-image-2.5-sunburst-max",
+    *GPT_IMAGE_2_6_STANDARD_MODELS,
+    *GPT_IMAGE_2_6_MAX_MODELS,
     "seedream-5-pro",
 ]
 ASPECT_RATIO_OPTIONS = [
@@ -54,25 +63,20 @@ IMAGE_SIZE_OPTIONS = ["1K", "2K", "4K"]
 OPENAI_MAX_QUALITY_MODELS = {
     "gpt-image-2.5-flare-max",
     "gpt-image-2.5-sunburst-max",
-}
-OPENAI_IMAGE_MODELS = {
-    *OPENAI_MAX_QUALITY_MODELS,
-    "gpt-image-2",
-    "gpt-image-2.5-flare",
-    "gpt-image-2.5-sunburst",
-    "seedream-5-pro",
-}
-OPENAI_QUALITY_MODELS = {
-    *OPENAI_MAX_QUALITY_MODELS,
-    "gpt-image-2",
-    "gpt-image-2.5-flare",
-    "gpt-image-2.5-sunburst",
+    *GPT_IMAGE_2_6_MAX_MODELS,
 }
 OPENAI_QUALITY_FALLBACK_HIGH_MODELS = {
     "gpt-image-2.5-flare",
     "gpt-image-2.5-sunburst",
+    *GPT_IMAGE_2_6_STANDARD_MODELS,
 }
-OPENAI_RESOLUTION_SIZE_MODELS = {"seedream-5-pro"}
+OPENAI_QUALITY_MODELS = {
+    *OPENAI_MAX_QUALITY_MODELS,
+    *OPENAI_QUALITY_FALLBACK_HIGH_MODELS,
+    "gpt-image-2",
+}
+OPENAI_IMAGE_MODELS = {*OPENAI_QUALITY_MODELS, "seedream-5-pro"}
+OPENAI_RESOLUTION_SIZE_MODELS = {"seedream-5-pro", *GPT_IMAGE_2_6_MODELS}
 OPENAI_RESOLUTION_SIZE_OPTIONS = {
     "seedream-5-pro": ["1K", "2K"],
 }

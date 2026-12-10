@@ -1049,16 +1049,24 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
         "image_size": form_value(form, "image_size", image_runner.DEFAULT_IMAGE_SIZE),
         "quality": form_value(form, "quality", image_runner.DEFAULT_OPENAI_QUALITY),
     }
-    if settings["model"] == image_runner.NANO_BANANA_2_1_MODEL:
+    model = settings["model"]
+    if model == image_runner.NANO_BANANA_2_1_MODEL or model in image_runner.GPT_IMAGE_2_6_MODELS:
         uploads = [item for item in form.getlist("image_file") if str(getattr(item, "filename", "") or "").strip()]
-        limit = image_runner.NANO_BANANA_2_1_MAX_REFERENCES
+        if model == image_runner.NANO_BANANA_2_1_MODEL:
+            label = "Nano Banana 2.1"
+            ratios = image_runner.ASPECT_RATIO_OPTIONS
+            limit = image_runner.NANO_BANANA_2_1_MAX_REFERENCES
+        else:
+            label = "GPT Image 2.6"
+            ratios = image_runner.GPT_IMAGE_2_6_RATIOS
+            limit = image_runner.GPT_IMAGE_2_6_MAX_REFERENCES
         error = None
-        if settings["aspect_ratio"] not in image_runner.ASPECT_RATIO_OPTIONS:
-            error = "Nano Banana 2.1 不支持该图片比例"
+        if settings["aspect_ratio"] not in ratios:
+            error = f"{label} 不支持该图片比例"
         elif settings["image_size"] not in image_runner.IMAGE_SIZE_OPTIONS:
-            error = "Nano Banana 2.1 仅支持 1K、2K、4K 尺寸"
+            error = f"{label} 仅支持 1K、2K、4K 尺寸"
         elif len(reference_urls) + len(uploads) > limit:
-            error = f"Nano Banana 2.1 最多支持 {limit} 张参考图"
+            error = f"{label} 最多支持 {limit} 张参考图"
         if error:
             for upload in uploads:
                 await upload.close()

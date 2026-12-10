@@ -104,6 +104,43 @@ class ImagePayloadTests(unittest.TestCase):
 
         self.assertNotIn("quality", payload)
 
+    def test_gpt_image_2_6_generation_preserves_ratio_resolution_and_quality(self):
+        for name in ("flare", "sunburst"):
+            for suffix, expected in (("", "high"), ("-max", "xhigh")):
+                model = f"gpt-image-2.6-{name}{suffix}"
+                with self.subTest(model=model):
+                    self.assertIn(model, image_runner.MODEL_OPTIONS)
+                    settings = _image_settings(model=model, aspect_ratio="6:5", image_size="4K", quality=" XHIGH ")
+                    payload = image_runner.build_payload(settings)
+                    with patch.object(image_runner.requests, "post", return_value=_Response()) as post:
+                        image_runner.create_image(settings, payload)
+                    args, kwargs = post.call_args
+                    self.assertEqual(args[0], "https://api.example.test/v1/images/generations")
+                    self.assertEqual(kwargs["json"], {
+                        "model": model, "prompt": "test prompt", "size": "4K",
+                        "aspect_ratio": "6:5", "n": 1, "quality": expected,
+                    })
+
+    def test_gpt_image_2_6_max_edits_preserve_ratio_and_max_quality(self):
+        for model in ("gpt-image-2.6-flare-max", "gpt-image-2.6-sunburst-max"):
+            with self.subTest(model=model):
+                settings = _image_settings(model=model, aspect_ratio="1:3", image_size="1K",
+                                           quality="max", image_file=["reference.png"])
+                opened = mock_open(read_data=b"image bytes")
+                with (
+                    patch.object(image_runner.Path, "is_file", return_value=True),
+                    patch.object(image_runner.Path, "open", opened),
+                    patch.object(image_runner.requests, "post", return_value=_Response()) as post,
+                ):
+                    image_runner.create_image(settings, image_runner.build_payload(settings))
+                args, kwargs = post.call_args
+                self.assertEqual(args[0], "https://api.example.test/v1/images/edits")
+                self.assertEqual(kwargs["data"], {
+                    "model": model, "prompt": "test prompt", "size": "1K",
+                    "aspect_ratio": "1:3", "n": "1", "quality": "max",
+                })
+                self.assertEqual(kwargs["files"][0][0], "image")
+
     def test_max_models_send_all_quality_levels_in_generation_requests(self):
         for model in ("gpt-image-2.5-flare-max", "gpt-image-2.5-sunburst-max"):
             self.assertIn(model, image_runner.MODEL_OPTIONS)

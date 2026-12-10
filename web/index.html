@@ -158,6 +158,22 @@
                                 <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2.5-sunburst-max Key</label>
                                 <input type="password" class="glass-input text-sm" v-model="config.gptImage25SunburstMaxApiKey" placeholder="此模型 API Key">
                             </div>
+                            <div v-else-if="image.model === 'gpt-image-2.6-flare'">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2.6-flare Key</label>
+                                <input type="password" class="glass-input text-sm" v-model="config.gptImage26FlareApiKey" placeholder="此模型 API Key">
+                            </div>
+                            <div v-else-if="image.model === 'gpt-image-2.6-sunburst'">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2.6-sunburst Key</label>
+                                <input type="password" class="glass-input text-sm" v-model="config.gptImage26SunburstApiKey" placeholder="此模型 API Key">
+                            </div>
+                            <div v-else-if="image.model === 'gpt-image-2.6-flare-max'">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2.6-flare-max Key</label>
+                                <input type="password" class="glass-input text-sm" v-model="config.gptImage26FlareMaxApiKey" placeholder="此模型 API Key">
+                            </div>
+                            <div v-else-if="image.model === 'gpt-image-2.6-sunburst-max'">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2.6-sunburst-max Key</label>
+                                <input type="password" class="glass-input text-sm" v-model="config.gptImage26SunburstMaxApiKey" placeholder="此模型 API Key">
+                            </div>
                             <div v-else-if="image.model === 'seedream-5-pro'">
                                 <label class="block text-xs font-medium text-gray-400 mb-1.5">seedream-5-pro Key</label>
                                 <input type="password" class="glass-input text-sm" v-model="config.seedreamImageApiKey" placeholder="此模型 API Key">
@@ -576,6 +592,6 @@
         @keyframes shimmer { 100% { transform: translateX(100%); } }
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
-    <script src="/static/app.js?v=20261128-sd25"></script>
+    <script src="/static/app.js?v=20261210-gpt26"></script>
 </body>
 </html>

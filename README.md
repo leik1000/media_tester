@@ -4,8 +4,8 @@ Local web-based test tool for:
 
 - async video generation
 - Gemini image generation
-- OpenAI Images API compatible `gpt-image-2`, `gpt-image-2.5-flare`,
-  `gpt-image-2.5-sunburst`, and `seedream-5-pro` generation/editing
+- OpenAI Images API compatible generation/editing with `gpt-image-2`,
+  GPT Image 2.5 and 2.6 Flare/Sunburst (including `-max` aliases), and `seedream-5-pro`
 
 Video models currently exposed in the UI include `kling-video-3.0`,
 `kling-video-o3-omni`, `sora2`, `sora-v3-pro`, `sora-v3-fast`, `veo31-fast`,
@@ -20,6 +20,13 @@ output resolution internally.
 `1K`, `2K` (default), and `4K`; 14 aspect ratios (including `8:1` and `1:8`) plus
 `auto`; and up to 14 reference images. Select it in the image tab and enter the
 API key for an upstream server that exposes this model.
+
+GPT Image 2.6 models are `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`,
+`gpt-image-2.6-flare-max`, and `gpt-image-2.6-sunburst-max`. Standard models
+offer `low`, `medium`, and `high`; `-max` adds `xhigh` and `max` without
+forcing the highest quality. All four offer `1K`, `2K`, and `4K`, 12 aspect
+ratios (including `4:5` and `6:5`), and up to 16 reference images. Each model
+has its own saved API key field in the image tab.
 
 Run:
 
@@ -106,7 +113,7 @@ Files:
 - `app.py`: FastAPI Web Server
 - `web/`: Web Frontend (HTML/JS/Tailwind)
 - `tests/run_video_availability_check.py`: video test logic
-- `tests/run_gemini_image_check.py`: image test logic. Gemini models use `generateContent`; `gpt-image-2`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, and `seedream-5-pro` use official `/v1/images/generations` and `/v1/images/edits` endpoints.
+- `tests/run_gemini_image_check.py`: image request logic. Gemini models use `generateContent`; GPT Image and Seedream models use `/v1/images/generations` and `/v1/images/edits`.
 
 Notes:
 
