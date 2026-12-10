@@ -1058,7 +1058,7 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
             limit = image_runner.NANO_BANANA_2_1_MAX_REFERENCES
         else:
             label = "GPT Image 2.6"
-            ratios = image_runner.GPT_IMAGE_2_6_RATIOS
+            ratios = image_runner.GPT_IMAGE_RATIOS
             limit = image_runner.GPT_IMAGE_2_6_MAX_REFERENCES
         error = None
         if settings["aspect_ratio"] not in ratios:

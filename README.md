@@ -28,6 +28,12 @@ forcing the highest quality. All four offer `1K`, `2K`, and `4K`, 12 aspect
 ratios (including `4:5` and `6:5`), and up to 16 reference images. Each model
 has its own saved API key field in the image tab.
 
+For GPT Image 2, 2.5, and 2.6 (including `-max`), and Seedream 5 Pro, the tester
+combines the selected resolution and ratio into the OpenAI Images `size` field
+for generation and edits. For example, `2K` and `9:16` become
+`"size": "1152x2048"`. No separate `aspect_ratio` is sent. Seedream remains limited
+to `1K` and `2K`, and also supports `9:21` (e.g. `"size": "960x2240"` at `2K`).
+
 Run:
 
 Copy `.env.example` to `.env` and fill in the R2 credentials before starting.

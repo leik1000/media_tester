@@ -97,12 +97,13 @@ const BASE_IMAGE_RATIOS = ['1:1', '4:3', '3:4', '5:4', '4:5', '3:2', '2:3', '16:
 const SEEDREAM_IMAGE_RATIOS = ['9:21', '9:16', '2:3', '3:4', '1:1', '4:3', '3:2', '16:9', '21:9'];
 const GEMINI_LITE_IMAGE_RATIOS = ['8:1', '4:1', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1'];
 const GEMINI_EXTENDED_IMAGE_RATIOS = ['auto', ...BASE_IMAGE_RATIOS, '1:4', '4:1', '1:8', '8:1'];
-const GPT_IMAGE_26_CAPS = {
+const GPT_IMAGE_CAPS = {
     ratios: ['1:1', '3:1', '21:9', '16:9', '3:2', '4:3', '6:5', '4:5', '3:4', '2:3', '9:16', '1:3'],
     sizes: IMAGE_SIZE_OPTIONS,
     supportsQuality: true,
-    maxRefs: 16,
 };
+const GPT_IMAGE_STANDARD_CAPS = { ...GPT_IMAGE_CAPS, invalidQualityFallback: 'high' };
+const GPT_IMAGE_MAX_CAPS = { ...GPT_IMAGE_CAPS, qualities: IMAGE_MAX_QUALITY_OPTIONS };
 const IMAGE_MODEL_CAPS = {
     'gemini-3-pro-image-preview': {
         ratios: ['auto', ...BASE_IMAGE_RATIOS],
@@ -121,43 +122,19 @@ const IMAGE_MODEL_CAPS = {
         sizes: IMAGE_SIZE_OPTIONS,
         maxRefs: 14,
     },
-    'gpt-image-2': {
-        ratios: BASE_IMAGE_RATIOS,
-        sizes: IMAGE_SIZE_OPTIONS,
-        supportsQuality: true,
-    },
-    'gpt-image-2.5-flare': {
-        ratios: BASE_IMAGE_RATIOS,
-        sizes: IMAGE_SIZE_OPTIONS,
-        supportsQuality: true,
-        invalidQualityFallback: 'high',
-    },
-    'gpt-image-2.5-sunburst': {
-        ratios: BASE_IMAGE_RATIOS,
-        sizes: IMAGE_SIZE_OPTIONS,
-        supportsQuality: true,
-        invalidQualityFallback: 'high',
-    },
+    'gpt-image-2': GPT_IMAGE_CAPS,
+    'gpt-image-2.5-flare': GPT_IMAGE_STANDARD_CAPS,
+    'gpt-image-2.5-sunburst': GPT_IMAGE_STANDARD_CAPS,
     'seedream-5-pro': {
         ratios: SEEDREAM_IMAGE_RATIOS,
         sizes: ['1K', '2K'],
     },
-    'gpt-image-2.5-flare-max': {
-        ratios: BASE_IMAGE_RATIOS,
-        sizes: IMAGE_SIZE_OPTIONS,
-        supportsQuality: true,
-        qualities: IMAGE_MAX_QUALITY_OPTIONS,
-    },
-    'gpt-image-2.5-sunburst-max': {
-        ratios: BASE_IMAGE_RATIOS,
-        sizes: IMAGE_SIZE_OPTIONS,
-        supportsQuality: true,
-        qualities: IMAGE_MAX_QUALITY_OPTIONS,
-    },
-    'gpt-image-2.6-flare': { ...GPT_IMAGE_26_CAPS, invalidQualityFallback: 'high' },
-    'gpt-image-2.6-sunburst': { ...GPT_IMAGE_26_CAPS, invalidQualityFallback: 'high' },
-    'gpt-image-2.6-flare-max': { ...GPT_IMAGE_26_CAPS, qualities: IMAGE_MAX_QUALITY_OPTIONS },
-    'gpt-image-2.6-sunburst-max': { ...GPT_IMAGE_26_CAPS, qualities: IMAGE_MAX_QUALITY_OPTIONS },
+    'gpt-image-2.5-flare-max': GPT_IMAGE_MAX_CAPS,
+    'gpt-image-2.5-sunburst-max': GPT_IMAGE_MAX_CAPS,
+    'gpt-image-2.6-flare': { ...GPT_IMAGE_STANDARD_CAPS, maxRefs: 16 },
+    'gpt-image-2.6-sunburst': { ...GPT_IMAGE_STANDARD_CAPS, maxRefs: 16 },
+    'gpt-image-2.6-flare-max': { ...GPT_IMAGE_MAX_CAPS, maxRefs: 16 },
+    'gpt-image-2.6-sunburst-max': { ...GPT_IMAGE_MAX_CAPS, maxRefs: 16 },
 };
 
 const app = createApp({
