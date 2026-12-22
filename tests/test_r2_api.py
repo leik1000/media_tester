@@ -100,6 +100,51 @@ class R2ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["variant"], "i2v_start_ref")
         self.assertEqual(payload["count"], 2)
 
+    async def test_video_frames_dragged_from_gallery_keep_r2_urls(self):
+        """首帧 / 尾帧拖入画廊图片（R2 URL）时不被重新下载 / 转存；本地文件尾帧仍走上传。"""
+        start_frame = "https://media.example.com/media-tester/references/image/start.png"
+        end_frame = "https://media.example.com/media-tester/references/image/end.png"
+        stored_uploads = []
+
+        def store_reference(chunks, name):
+            stored_uploads.append((name, b"".join(chunks)))
+            return {
+                "url": "https://media.example.com/media-tester/references/image/tail.png",
+                "thumbnailUrl": "https://media.example.com/media-tester/thumbs/tail.jpg",
+                "_object_keys": ["references/image/tail.png", "thumbs/tail.jpg"],
+            }
+
+        frame_upload = SimpleNamespace(filename="tail.png", content_type="image/png",
+                                       file=io.BytesIO(b"png-bytes"), close=AsyncMock())
+        form = Form(model="kling-4-5", prompt="猫在草地上跑", variant="i2v", duration="5", resolution="480p",
+                    start_frame=start_frame, end_frame=end_frame, end_frame_file=[frame_upload])
+        request = SimpleNamespace(form=AsyncMock(return_value=form))
+        background = BackgroundTasks()
+        with patch.object(app, "store_reference_image", side_effect=store_reference), \
+             patch.object(app.requests, "get", side_effect=AssertionError("R2 frame URL was downloaded again")):
+            await app.generate_video(request, background)
+        settings = background.tasks[0].args[1]
+        # 首帧（画廊 R2 URL）原样保留；尾帧同时给了 R2 URL 和本地文件时文件优先
+        self.assertEqual(settings["start_frame"], start_frame)
+        self.assertEqual(settings["end_frame"], "https://media.example.com/media-tester/references/image/tail.png")
+        self.assertEqual(stored_uploads, [("tail.png", b"png-bytes")])
+        payload = app.video_runner.build_payload(settings)
+        self.assertEqual(payload["start_frame"], start_frame)
+        self.assertEqual(payload["end_frame"], "https://media.example.com/media-tester/references/image/tail.png")
+
+    async def test_video_gallery_start_and_end_frames_are_kept_without_redownload(self):
+        start_frame = "https://media.example.com/media-tester/generated/start.png"
+        end_frame = "https://media.example.com/media-tester/generated/end.png"
+        form = Form(model="kling-4-5", prompt="猫在草地上跑", duration="5", resolution="480p",
+                    start_frame=start_frame, end_frame=end_frame)
+        request = SimpleNamespace(form=AsyncMock(return_value=form))
+        background = BackgroundTasks()
+        with patch.object(app.r2, "upload_chunks", side_effect=AssertionError("R2 frame was re-uploaded")), \
+             patch.object(app.requests, "get", side_effect=AssertionError("R2 frame URL was downloaded again")):
+            await app.generate_video(request, background)
+        settings = background.tasks[0].args[1]
+        self.assertEqual((settings["start_frame"], settings["end_frame"]), (start_frame, end_frame))
+
     async def test_download_streams_r2_object_and_closes_body(self):
         app.db_create_task("task", "image", {"model": "test"})
         app.db_update_task("task", status="completed", local_url=self.url,

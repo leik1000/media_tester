@@ -21,7 +21,7 @@ The video panel renders parameters dynamically from a static capability table (`
 - ratio, resolution, duration, count — filtered to the official options of the selected model/variant (hidden when the variant does not take the parameter)
 - prompt (optional for `kling-3-pro` and `minimax-h3-max-recast`, not used by `gemini-omni-flash-1.2-upscale`), prompt enhancement,
   negative prompt (`kling-2-6-pro` / `kling-3-pro`) and audio toggle where supported
-- reference slots per role: start frame / end frame (URL or local image upload), reference images (URL / local upload / gallery),
+- reference slots per role: start frame / end frame (drag an image from the gallery, drop a local image, click to upload, or paste an image URL; the slot shows a thumbnail preview with source badge and clear/replace actions), reference images (URL / local upload / gallery),
   reference video URLs + local video uploads, reference audio URLs + local audio uploads, and source video (edit / upscale / recast)
 - every uploaded or external reference is stored in this app's R2 first and then passed to fish2api as a public URL
 
@@ -70,12 +70,23 @@ Chat features:
 - **long-term memory**: when history is compressed the backend also extracts durable user facts/preferences into
   `chat_memories`; memories can be added, enabled/disabled or deleted in the chat panel and are injected into the
   system prompt on every request.
-- settings panel: system prompt, auto summary toggle, auto memory toggle, summary model, context budget
+- **image messages**: click the image button in the input bar, paste an image, or drop image files; up to 4 images per
+  message (configurable). Images are compressed on the server with Pillow before being sent to the model (longest side
+  ≤ 1568 px, JPEG quality 85, target ≤ 600 KB with automatic quality/size fallback, EXIF orientation applied, alpha
+  flattened on white, max 20 MB per original image). Compressed images are stored in `data/chat_uploads/{id}.jpg` with
+  metadata in `chat_attachments`; the chat panel replays them via `GET /api/chat/uploads/{id}`. Image messages are sent as
+  OpenAI multimodal content (`image_url` data URLs); only the most recent N images (default 6, ≤ 4 MB total) are resent on
+  later turns, older ones become `[图片]` placeholders in the context while staying visible in history. The footer shows
+  the compression result (e.g. `图片已压缩：12.37 MB → 586 KB（2 张）`).
+- settings panel: system prompt, auto summary toggle, auto memory toggle, summary model, context budget, image
+  compression (max side / JPEG quality / max images per message / history images resent)
 
 Chat backend endpoints (all require login): `GET /api/chat/models`, `/api/chat/conversations` (list/create),
-`/api/chat/conversations/{id}` (get/patch/delete), `POST /api/chat/conversations/{id}/messages` (SSE stream),
-`/api/chat/memories` (list/create/patch/delete), `/api/chat/settings` (get/put).
-Chat data lives in `data/chat.db`; the existing `./data` volume in `docker-compose.yml` already persists it.
+`/api/chat/conversations/{id}` (get/patch/delete), `POST /api/chat/conversations/{id}/messages` (JSON for text or
+multipart/form-data with `content` + repeated `files` for images; SSE stream), `GET /api/chat/uploads/{id}` (compressed
+chat image), `/api/chat/memories` (list/create/patch/delete), `/api/chat/settings` (get/put).
+Chat data lives in `data/chat.db` (with `chat_uploads/` for compressed images); the existing `./data` volume in
+`docker-compose.yml` already persists it.
 
 Run:
 
@@ -160,9 +171,10 @@ thumbnail extraction and Range reads. Test objects are removed automatically.
 Files:
 
 - `app.py`: FastAPI Web Server
-- `chat_backend.py`: AI chat backend (OpenAI-compatible streaming proxy, SQLite conversations/rolling summary/long-term memory)
+- `chat_backend.py`: AI chat backend (OpenAI-compatible streaming proxy, SQLite conversations/rolling summary/long-term memory, server-side image compression for chat attachments)
 - `web/`: Web Frontend (HTML/JS/Tailwind); `web/chat.js` is the right-side chat panel, `web/vendor/deepChat.js` is the bundled deep-chat component
 - `tests/test_chat_backend.py`: chat tests (provider discovery, store, SSE API, summary compression, memory extraction)
+- `tests/test_chat_images.py`: chat image tests (compression, multipart upload, attachment replay, history image limit, summary placeholders)
 - `tests/run_video_availability_check.py`: video test logic
 - `tests/run_gemini_image_check.py`: image request logic. Gemini models use `generateContent`; GPT Image and Seedream models use `/v1/images/generations` and `/v1/images/edits`.
 

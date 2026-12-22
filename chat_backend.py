@@ -15,9 +15,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import io
 import json
 import logging
+import math
 import re
 import sqlite3
 import time
@@ -29,12 +32,13 @@ from typing import Any, AsyncIterator, Callable, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 logger = logging.getLogger("media_tester.chat")
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CHAT_DB_PATH = DATA_DIR / "chat.db"
+CHAT_UPLOAD_DIR = DATA_DIR / "chat_uploads"
 
 PROVIDER_DEFS: tuple[dict[str, Any], ...] = (
     {
@@ -58,13 +62,33 @@ DEFAULT_CHAT_SETTINGS: dict[str, Any] = {
     "auto_memory": True,
     "summary_model": "",
     "context_tokens": 32000,
+    # 图片消息：服务端压缩参数与历史图片回发上限
+    "image_max_side": 1568,
+    "image_quality": 85,
+    "image_max_count": 4,
+    "image_history_count": 6,
 }
 CONTEXT_TOKENS_MIN = 4000
 CONTEXT_TOKENS_MAX = 200000
+IMAGE_MAX_SIDE_MIN = 512
+IMAGE_MAX_SIDE_MAX = 2048
+IMAGE_QUALITY_MIN = 60
+IMAGE_QUALITY_MAX = 95
+IMAGE_MAX_COUNT_MAX = 8
+IMAGE_HISTORY_COUNT_MAX = 20
 SUMMARY_TRIGGER_RATIO = 0.72
 SUMMARY_KEEP_RATIO = 0.42
 MAX_MEMORY_ITEMS = 60
 MAX_MESSAGE_CHARS = 20000
+
+# 图片消息压缩 / 存储 / 历史回发限制
+MAX_IMAGE_ORIGINAL_BYTES = 20 * 1024 * 1024
+MAX_TOTAL_ORIGINAL_BYTES = 50 * 1024 * 1024
+IMAGE_MAX_PIXELS = 50_000_000
+IMAGE_TARGET_MAX_BYTES = 600 * 1024
+IMAGE_KEEP_ORIGINAL_BYTES = 150 * 1024
+MAX_HISTORY_IMAGE_BYTES = 4 * 1024 * 1024
+_ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 # 从上游 /models 拉取模型时剔除明显不是聊天用途的模型
 _NON_CHAT_MODEL_TOKENS = (
@@ -124,9 +148,25 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     completion_tokens INTEGER,
     finish_reason TEXT,
     error TEXT,
+    attachments TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS chat_attachments (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    message_id INTEGER,
+    filename TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL DEFAULT 'image/jpeg',
+    width INTEGER,
+    height INTEGER,
+    size_bytes INTEGER,
+    original_size INTEGER,
+    original_mime TEXT NOT NULL DEFAULT '',
+    est_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_attachments_conv ON chat_attachments(conversation_id);
 CREATE TABLE IF NOT EXISTS chat_memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     content TEXT NOT NULL,
@@ -154,6 +194,10 @@ def init_chat_db() -> None:
     with closing(_db()) as conn:
         with conn:
             conn.executescript(_SCHEMA)
+            # 兼容旧库：补充 chat_messages.attachments 列
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            if "attachments" not in columns:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN attachments TEXT NOT NULL DEFAULT ''")
 
 
 def _row_dict(row: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
@@ -213,10 +257,21 @@ def update_conversation(conv_id: str, **fields: Any) -> Optional[dict[str, Any]]
 
 def delete_conversation(conv_id: str) -> bool:
     with closing(_db()) as conn:
+        attachment_ids = [
+            row["id"] for row in conn.execute("SELECT id FROM chat_attachments WHERE conversation_id = ?", (conv_id,)).fetchall()
+        ]
         with conn:
             cur = conn.execute("DELETE FROM chat_conversations WHERE id = ?", (conv_id,))
             conn.execute("DELETE FROM chat_messages WHERE conversation_id = ?", (conv_id,))
-            return bool(cur.rowcount)
+            conn.execute("DELETE FROM chat_attachments WHERE conversation_id = ?", (conv_id,))
+            deleted = bool(cur.rowcount)
+    if deleted:
+        for attachment_id in attachment_ids:
+            try:
+                attachment_file_path(attachment_id).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("failed to remove chat attachment file id=%s", attachment_id, exc_info=True)
+    return deleted
 
 
 def add_message(
@@ -230,14 +285,17 @@ def add_message(
     completion_tokens: Optional[int] = None,
     finish_reason: Optional[str] = None,
     error: Optional[str] = None,
+    attachments: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     now = _now()
+    attachment_ids = [str(item) for item in (attachments or []) if str(item or "").strip()]
+    attachments_json = json.dumps(attachment_ids, ensure_ascii=False) if attachment_ids else ""
     with closing(_db()) as conn:
         with conn:
             cur = conn.execute(
                 "INSERT INTO chat_messages (conversation_id, role, content, reasoning, model, "
-                "prompt_tokens, completion_tokens, finish_reason, error, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "prompt_tokens, completion_tokens, finish_reason, error, attachments, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     conv_id,
                     role,
@@ -248,6 +306,7 @@ def add_message(
                     completion_tokens,
                     finish_reason,
                     error,
+                    attachments_json,
                     now,
                 ),
             )
@@ -264,6 +323,299 @@ def list_messages(conv_id: str, after_id: int = 0, limit: int = 2000) -> list[di
             (conv_id, int(after_id or 0), int(limit)),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# 对话图片附件（压缩 / 存储 / 查询）
+# ---------------------------------------------------------------------------
+def compress_chat_image(
+    data: bytes,
+    filename: str = "",
+    *,
+    max_side: int = 1568,
+    quality: int = 85,
+) -> dict[str, Any]:
+    """把用户上传的图片压缩成适合发给大模型的 JPEG。
+
+    - 校验真实图片格式（Pillow 解码，不信任扩展名 / 声明 MIME），拦截超大像素与超大文件；
+    - EXIF 方向校正、动图只取第一帧、透明通道铺白底、转 RGB；
+    - 等比缩放到长边 <= max_side（不放大）；已是小尺寸 JPEG 时保留原字节；
+    - 超过 IMAGE_TARGET_MAX_BYTES 时逐步降质量 / 缩尺寸，直到满足或尝试结束。
+    """
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    del filename
+    raw = bytes(data or b"")
+    if not raw:
+        raise ValueError("图片内容为空")
+    if len(raw) > MAX_IMAGE_ORIGINAL_BYTES:
+        raise ValueError("单张图片不能超过 20 MB")
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = IMAGE_MAX_PIXELS
+    try:
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.seek(0)
+            image.load()
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise ValueError("无效的图片文件（仅支持 JPG / PNG / WebP / GIF / BMP）") from exc
+        pil_format = str(getattr(image, "format", "") or "").upper()
+        format_mimes = {
+            "JPEG": "image/jpeg",
+            "PNG": "image/png",
+            "WEBP": "image/webp",
+            "GIF": "image/gif",
+            "BMP": "image/bmp",
+        }
+        if pil_format not in format_mimes:
+            raise ValueError("仅支持 JPG / PNG / WebP / GIF / BMP 图片")
+        original_mime = format_mimes[pil_format]
+        raw_orientation = 1
+        try:
+            raw_orientation = int(image.getexif().get(274, 1) or 1)
+        except Exception:  # noqa: BLE001
+            raw_orientation = 1
+        try:
+            image.seek(0)
+        except (EOFError, AttributeError):
+            pass
+        try:
+            image = ImageOps.exif_transpose(image)
+        except Exception:  # noqa: BLE001
+            pass
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            raise ValueError("无效的图片尺寸")
+        side = max(IMAGE_MAX_SIDE_MIN, min(IMAGE_MAX_SIDE_MAX, int(max_side)))
+        base_quality = max(IMAGE_QUALITY_MIN, min(IMAGE_QUALITY_MAX, int(quality)))
+
+        if (
+            pil_format == "JPEG"
+            and raw_orientation in (0, 1)
+            and max(width, height) <= side
+            and len(raw) <= min(IMAGE_TARGET_MAX_BYTES, IMAGE_KEEP_ORIGINAL_BYTES)
+        ):
+            return {
+                "bytes": raw,
+                "mime": "image/jpeg",
+                "width": width,
+                "height": height,
+                "size_bytes": len(raw),
+                "original_size": len(raw),
+                "original_mime": original_mime,
+                "est_tokens": estimate_image_tokens(width, height),
+            }
+
+        def encode(target_side: int, target_quality: int) -> tuple[bytes, int, int]:
+            frame = image
+            w, h = frame.size
+            if max(w, h) > target_side:
+                scale = target_side / float(max(w, h))
+                frame = frame.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+            if frame.mode in ("RGBA", "LA") or (frame.mode == "P" and "transparency" in frame.info):
+                rgba = frame.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.split()[-1])
+                frame = background
+            elif frame.mode != "RGB":
+                frame = frame.convert("RGB")
+            buffer = io.BytesIO()
+            frame.save(buffer, format="JPEG", quality=target_quality, optimize=True, progressive=True)
+            return buffer.getvalue(), frame.size[0], frame.size[1]
+
+        attempts: list[tuple[int, int]] = [
+            (side, base_quality),
+            (side, max(IMAGE_QUALITY_MIN, base_quality - 10)),
+            (side, max(IMAGE_QUALITY_MIN, min(65, base_quality))),
+        ]
+        for factor in (0.85, 0.75, 0.65):
+            smaller = max(256, int(side * factor))
+            attempts.append((smaller, max(IMAGE_QUALITY_MIN, min(75, base_quality))))
+            attempts.append((smaller, max(IMAGE_QUALITY_MIN, min(65, base_quality))))
+
+        payload = b""
+        out_width, out_height = width, height
+        for target_side, target_quality in attempts:
+            payload, out_width, out_height = encode(target_side, target_quality)
+            if len(payload) <= IMAGE_TARGET_MAX_BYTES:
+                break
+        return {
+            "bytes": payload,
+            "mime": "image/jpeg",
+            "width": out_width,
+            "height": out_height,
+            "size_bytes": len(payload),
+            "original_size": len(raw),
+            "original_mime": original_mime,
+            "est_tokens": estimate_image_tokens(out_width, out_height),
+        }
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
+
+
+def estimate_image_tokens(width: int, height: int) -> int:
+    """按 768px 分块粗略估算单张图片占用的大模型 token。"""
+    w = max(1, int(width or 0))
+    h = max(1, int(height or 0))
+    tiles = max(1, math.ceil(w / 768)) * max(1, math.ceil(h / 768))
+    return 85 + 170 * tiles
+
+
+def attachment_file_path(attachment_id: str) -> Path:
+    safe_id = str(attachment_id or "").strip()
+    if not _ATTACHMENT_ID_RE.match(safe_id):
+        raise ValueError("invalid attachment id")
+    return CHAT_UPLOAD_DIR / f"{safe_id}.jpg"
+
+
+def _attachment_public(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "url": f"/api/chat/uploads/{row['id']}",
+        "name": row.get("filename") or "image.jpg",
+        "mime": row.get("mime") or "image/jpeg",
+        "width": row.get("width"),
+        "height": row.get("height"),
+        "size_bytes": row.get("size_bytes"),
+        "original_size": row.get("original_size"),
+        "est_tokens": row.get("est_tokens"),
+    }
+
+
+def get_attachment(attachment_id: str) -> Optional[dict[str, Any]]:
+    if not _ATTACHMENT_ID_RE.match(str(attachment_id or "").strip()):
+        return None
+    with closing(_db()) as conn:
+        row = conn.execute("SELECT * FROM chat_attachments WHERE id = ?", (attachment_id,)).fetchone()
+    return _row_dict(row)
+
+
+def list_conversation_attachments(conv_id: str) -> dict[str, dict[str, Any]]:
+    with closing(_db()) as conn:
+        rows = conn.execute("SELECT * FROM chat_attachments WHERE conversation_id = ?", (conv_id,)).fetchall()
+    return {row["id"]: dict(row) for row in rows}
+
+
+def store_message_attachments(
+    conv_id: str,
+    items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """把已压缩的图片写入 data/chat_uploads/{id}.jpg 并记录 chat_attachments（message_id 先留空）。"""
+    if not items:
+        return []
+    CHAT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    rows: list[dict[str, Any]] = []
+    written: list[Path] = []
+    now = _now()
+    try:
+        with closing(_db()) as conn:
+            with conn:
+                for item in items:
+                    compressed = item.get("compressed") or {}
+                    payload = bytes(compressed.get("bytes") or b"")
+                    attachment_id = uuid.uuid4().hex
+                    path = CHAT_UPLOAD_DIR / f"{attachment_id}.jpg"
+                    path.write_bytes(payload)
+                    written.append(path)
+                    filename = str(item.get("filename") or "image.jpg").strip()[:200] or "image.jpg"
+                    conn.execute(
+                        "INSERT INTO chat_attachments (id, conversation_id, message_id, filename, mime, width, height, "
+                        "size_bytes, original_size, original_mime, est_tokens, created_at) "
+                        "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            attachment_id,
+                            conv_id,
+                            filename,
+                            str(compressed.get("mime") or "image/jpeg"),
+                            int(compressed.get("width") or 0),
+                            int(compressed.get("height") or 0),
+                            int(compressed.get("size_bytes") or len(payload)),
+                            int(compressed.get("original_size") or len(payload)),
+                            str(compressed.get("original_mime") or ""),
+                            int(compressed.get("est_tokens") or 0),
+                            now,
+                        ),
+                    )
+                    row = conn.execute("SELECT * FROM chat_attachments WHERE id = ?", (attachment_id,)).fetchone()
+                    if row is not None:
+                        rows.append(dict(row))
+    except Exception:
+        for path in written:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    return rows
+
+
+def link_attachments(attachment_ids: list[str], message_id: int) -> None:
+    ids = [str(item) for item in (attachment_ids or []) if str(item or "").strip()]
+    if not ids:
+        return
+    placeholders = ",".join("?" for _ in ids)
+    with closing(_db()) as conn:
+        with conn:
+            conn.execute(
+                f"UPDATE chat_attachments SET message_id = ? WHERE id IN ({placeholders})",
+                [int(message_id)] + ids,
+            )
+
+
+def delete_attachments(attachment_ids: list[str]) -> None:
+    ids = [str(item) for item in (attachment_ids or []) if str(item or "").strip()]
+    if not ids:
+        return
+    placeholders = ",".join("?" for _ in ids)
+    with closing(_db()) as conn:
+        with conn:
+            conn.execute(f"DELETE FROM chat_attachments WHERE id IN ({placeholders})", ids)
+    for attachment_id in ids:
+        try:
+            attachment_file_path(attachment_id).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+
+def _parse_attachment_ids(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(item) for item in raw if str(item or "").strip()]
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data if str(item or "").strip()]
+
+
+def _message_attachment_rows(msg: dict[str, Any]) -> list[dict[str, Any]]:
+    value = msg.get("attachments")
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def message_has_attachments(msg: dict[str, Any]) -> bool:
+    value = msg.get("attachments")
+    if isinstance(value, list):
+        return len(value) > 0
+    return bool(_parse_attachment_ids(value))
+
+
+def hydrate_messages_with_attachments(conv_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把 chat_messages.attachments 里的附件 id 列表替换为完整的附件行（按原顺序）。"""
+    attachment_map = list_conversation_attachments(conv_id)
+    hydrated: list[dict[str, Any]] = []
+    for msg in messages:
+        item = dict(msg)
+        ids = _parse_attachment_ids(item.get("attachments"))
+        item["attachments"] = [attachment_map[att_id] for att_id in ids if att_id in attachment_map]
+        hydrated.append(item)
+    return hydrated
 
 
 def list_memories(*, only_enabled: bool = False) -> list[dict[str, Any]]:
@@ -346,6 +698,14 @@ def _coerce_settings(raw: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         context_tokens = int(DEFAULT_CHAT_SETTINGS["context_tokens"])
     context_tokens = max(CONTEXT_TOKENS_MIN, min(CONTEXT_TOKENS_MAX, context_tokens))
+
+    def as_int(value: Any, default: int, low: int, high: int) -> int:
+        try:
+            number = int(float(value))
+        except (TypeError, ValueError):
+            number = default
+        return max(low, min(high, number))
+
     system_prompt = str(raw.get("system_prompt") or "").strip()[:8000]
     summary_model = str(raw.get("summary_model") or "").strip()
     if summary_model and "::" not in summary_model:
@@ -356,6 +716,12 @@ def _coerce_settings(raw: dict[str, Any]) -> dict[str, Any]:
         "auto_memory": as_bool(raw.get("auto_memory"), True),
         "summary_model": summary_model,
         "context_tokens": context_tokens,
+        "image_max_side": as_int(raw.get("image_max_side"), 1568, IMAGE_MAX_SIDE_MIN, IMAGE_MAX_SIDE_MAX),
+        "image_quality": as_int(raw.get("image_quality"), 85, IMAGE_QUALITY_MIN, IMAGE_QUALITY_MAX),
+        "image_max_count": as_int(raw.get("image_max_count"), 4, 1, IMAGE_MAX_COUNT_MAX),
+        "image_history_count": as_int(
+            raw.get("image_history_count"), 6, 0, IMAGE_HISTORY_COUNT_MAX
+        ),
     }
 
 
@@ -461,6 +827,9 @@ def _friendly_error(status_code: int, raw_body: str) -> str:
     if status == 429:
         return "上游请求过于频繁或额度不足（HTTP 429），请稍后重试"
     if status in (400, 422):
+        lowered = detail.lower()
+        if any(marker in lowered for marker in ("image_url", "image input", "vision", "multimodal", "modality", "image is not supported", "does not support image")):
+            return "当前模型可能不支持图片输入（HTTP %d）：%s；请切换到支持视觉的模型或移除图片后重试" % (status, detail)
         return "上游拒绝了请求（HTTP %d）：%s" % (status, detail or "请检查模型与参数")
     if status >= 500:
         return "上游服务暂时不可用（HTTP %d），请稍后重试" % status
@@ -766,8 +1135,27 @@ def estimate_tokens(text: str) -> int:
     return int(cjk * 0.75 + other / 3.5) + 1
 
 
+def _content_text(content: Any) -> str:
+    """从消息 content 提取文本（上游多模态消息的 content 是分段数组）。"""
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return str(content or "")
+
+
+def _estimate_row_tokens(msg: dict[str, Any]) -> int:
+    """估算单条记录（含附件图片）占用的 token：文本估算 + 每张图片的估算值 + 消息开销。"""
+    total = estimate_tokens(_content_text(msg.get("content"))) + 6
+    for att in _message_attachment_rows(msg):
+        total += int(att.get("est_tokens") or 0)
+    return total
+
+
 def estimate_messages_tokens(messages: list[dict[str, Any]]) -> int:
-    return sum(estimate_tokens(str(msg.get("content") or "")) + 6 for msg in messages)
+    return sum(_estimate_row_tokens(msg) for msg in messages)
 
 
 def _compose_system_prompt(settings: dict[str, Any], summary: str, memories: list[dict[str, Any]]) -> str:
@@ -789,7 +1177,12 @@ def _format_transcript(messages: list[dict[str, Any]], *, limit_each: int = 1500
     blocks: list[str] = []
     for msg in messages:
         role = "用户" if msg.get("role") == "user" else "助手"
-        text = str(msg.get("content") or "").strip()
+        text = _content_text(msg.get("content")).strip()
+        image_rows = _message_attachment_rows(msg)
+        if image_rows:
+            # 文本摘要不发送图片，只用占位符保留“用户曾发过图片”的信息
+            marker = f"[图片×{len(image_rows)}]" if len(image_rows) > 1 else "[图片]"
+            text = f"{text}\n{marker}".strip() if text else marker
         if len(text) > limit_each:
             text = text[:limit_each] + "…（已截断）"
         blocks.append(f"{role}：{text}")
@@ -806,7 +1199,7 @@ def _choose_cut_index(messages: list[dict[str, Any]], keep_tokens: int) -> int:
     kept = 0
     cut = len(messages)
     for idx in range(len(messages) - 1, -1, -1):
-        acc += estimate_tokens(str(messages[idx].get("content") or "")) + 6
+        acc += _estimate_row_tokens(messages[idx])
         if acc > keep_tokens and kept >= 1:
             break
         cut = idx
@@ -952,6 +1345,87 @@ async def _extract_memories(
     return added
 
 
+def _image_data_url(att: dict[str, Any]) -> Optional[str]:
+    """读取已压缩落盘的图片并转成 data URL（不把本地文件地址暴露给上游）。"""
+    try:
+        path = attachment_file_path(str(att.get("id") or ""))
+        if not path.is_file():
+            return None
+        raw = path.read_bytes()
+    except (OSError, ValueError):
+        return None
+    if not raw:
+        return None
+    mime = str(att.get("mime") or "image/jpeg")
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def build_upstream_history(
+    rows: list[dict[str, Any]],
+    *,
+    max_images: int = 6,
+    max_image_bytes_total: int = MAX_HISTORY_IMAGE_BYTES,
+) -> list[dict[str, Any]]:
+    """把 DB 消息记录（已 hydrate 附件行）转成发给上游的 messages。
+
+    - 纯文本消息保持 {"role", "content": "..."}；
+    - 带图消息组装为 OpenAI 多模态 content 数组（text + image_url data URL）；
+    - 只有最近的 max_images 张图、且累计不超过 max_image_bytes_total 的图片会真正发送，
+      更早 / 超限的图片降级为 "[图片]" 文字占位，避免每轮重复发送历史图片撑爆请求。
+    """
+    max_images = max(0, int(max_images))
+    remaining_images = max_images
+    remaining_bytes = max(0, int(max_image_bytes_total))
+    selected: dict[int, dict[str, str]] = {}
+    for index in range(len(rows) - 1, -1, -1):
+        atts = _message_attachment_rows(rows[index])
+        if not atts:
+            continue
+        chosen: dict[str, str] = {}
+        for att in atts:
+            if remaining_images <= 0 or remaining_bytes <= 0:
+                break
+            size = int(att.get("size_bytes") or 0)
+            if size > remaining_bytes:
+                continue
+            data_url = _image_data_url(att)
+            if not data_url:
+                continue
+            chosen[str(att.get("id"))] = data_url
+            remaining_images -= 1
+            remaining_bytes -= size
+        selected[index] = chosen
+
+    upstream: list[dict[str, Any]] = []
+    for index, msg in enumerate(rows):
+        role = str(msg.get("role") or "user")
+        text = _content_text(msg.get("content")).strip()
+        atts = _message_attachment_rows(msg)
+        if not atts:
+            upstream.append({"role": role, "content": text})
+            continue
+        chosen = selected.get(index) or {}
+        parts: list[dict[str, Any]] = []
+        if text:
+            parts.append({"type": "text", "text": text})
+        missing = 0
+        for att in atts:
+            data_url = chosen.get(str(att.get("id")))
+            if data_url:
+                parts.append({"type": "image_url", "image_url": {"url": data_url}})
+            else:
+                missing += 1
+        if missing:
+            label = f"[图片×{missing}]" if missing > 1 else "[图片]"
+            parts.append({"type": "text", "text": f"{label}（图片内容未随本次请求发送）"})
+        if all(part.get("type") == "text" for part in parts):
+            # 没有任何图片真正发送时合并成普通文本消息（占位 + 原文）
+            upstream.append({"role": role, "content": "\n".join(str(part.get("text") or "") for part in parts)})
+        else:
+            upstream.append({"role": role, "content": parts})
+    return upstream
+
+
 async def prepare_chat_context(
     *,
     cfg: dict[str, Any],
@@ -964,6 +1438,7 @@ async def prepare_chat_context(
 ) -> tuple[list[dict[str, Any]], dict[str, Any], bool, int]:
     """拼装发给上游的 messages；超出预算时滚动压缩较早消息并提炼长期记忆。
 
+    history_messages 需已通过 hydrate_messages_with_attachments() 填充附件行。
     返回 (upstream_messages, conversation, summary_updated, memories_added)。
     """
     conv = dict(conversation)
@@ -972,14 +1447,15 @@ async def prepare_chat_context(
         msg
         for msg in history_messages
         if msg.get("role") in ("user", "assistant")
-        and str(msg.get("content") or "").strip()
+        and (str(msg.get("content") or "").strip() or message_has_attachments(msg))
         and int(msg.get("id") or 0) > summary_id
     ]
     memories = list_memories(only_enabled=True)
     budget = int(settings.get("context_tokens") or DEFAULT_CHAT_SETTINGS["context_tokens"])
+    history_image_limit = int(settings.get("image_history_count", 6) or 0)
     system_prompt = _compose_system_prompt(settings, str(conv.get("summary") or ""), memories)
-    conversation_messages = [{"role": msg["role"], "content": str(msg["content"])} for msg in unsummarized]
-    total_tokens = estimate_tokens(system_prompt) + estimate_messages_tokens(conversation_messages)
+    conversation_messages = build_upstream_history(unsummarized, max_images=history_image_limit)
+    total_tokens = estimate_tokens(system_prompt) + estimate_messages_tokens(unsummarized)
     summary_updated = False
     memories_added = 0
 
@@ -1022,7 +1498,7 @@ async def prepare_chat_context(
                 memories = list_memories(only_enabled=True)
             # 无论摘要是否成功，本轮只把保留的最近消息发给上游
             unsummarized = unsummarized[cut:]
-            conversation_messages = [{"role": msg["role"], "content": str(msg["content"])} for msg in unsummarized]
+            conversation_messages = build_upstream_history(unsummarized, max_images=history_image_limit)
             system_prompt = _compose_system_prompt(settings, str(conv.get("summary") or ""), memories)
 
     upstream: list[dict[str, Any]] = []
@@ -1097,6 +1573,7 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
         conv = get_conversation(conversation_id)
         if not conv:
             raise HTTPException(status_code=404, detail="会话不存在")
+        hydrated = hydrate_messages_with_attachments(conversation_id, list_messages(conversation_id))
         messages = [
             {
                 "id": msg["id"],
@@ -1108,11 +1585,29 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
                 "error": msg.get("error"),
                 "prompt_tokens": msg.get("prompt_tokens"),
                 "completion_tokens": msg.get("completion_tokens"),
+                "attachments": [_attachment_public(att) for att in _message_attachment_rows(msg)],
                 "created_at": msg.get("created_at"),
             }
-            for msg in list_messages(conversation_id)
+            for msg in hydrated
         ]
         return {"conversation": _public_conversation(conv), "messages": messages}
+
+    @router.get("/api/chat/uploads/{attachment_id}")
+    def chat_get_upload(attachment_id: str):
+        row = get_attachment(attachment_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="图片不存在")
+        try:
+            path = attachment_file_path(row["id"])
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="图片不存在") from exc
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="图片文件不存在")
+        return FileResponse(
+            path,
+            media_type=str(row.get("mime") or "image/jpeg"),
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     @router.patch("/api/chat/conversations/{conversation_id}")
     async def chat_update_conversation(conversation_id: str, request: Request):
@@ -1143,9 +1638,46 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
 
     @router.post("/api/chat/conversations/{conversation_id}/messages")
     async def chat_post_message(conversation_id: str, request: Request):
-        body = await _read_json_body(request)
-        content = str(body.get("content") or "").strip()
-        if not content:
+        # 支持两种请求体：JSON（纯文字，向后兼容）与 multipart/form-data（content + 多个 files 图片）
+        content_type = (request.headers.get("content-type") or "").lower()
+        content = ""
+        provider_field = ""
+        model_field = ""
+        files_in: list[tuple[bytes, str]] = []
+        if content_type.startswith("multipart/form-data") or content_type.startswith("application/x-www-form-urlencoded"):
+            try:
+                form = await request.form()
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(status_code=400, detail="无效的表单数据") from exc
+            try:
+                content = str(form.get("content") or "").strip()
+                provider_field = str(form.get("provider") or "").strip()
+                model_field = str(form.get("model") or "").strip()
+                uploads = [item for item in form.getlist("files") if hasattr(item, "read")]
+                total_bytes = 0
+                for upload in uploads:
+                    filename = str(getattr(upload, "filename", "") or "").strip()
+                    if not filename:
+                        continue
+                    remaining = MAX_TOTAL_ORIGINAL_BYTES - total_bytes
+                    data = await upload.read(min(MAX_IMAGE_ORIGINAL_BYTES, max(0, remaining)) + 1)
+                    if len(data) > MAX_IMAGE_ORIGINAL_BYTES:
+                        raise HTTPException(status_code=400, detail="单张图片不能超过 20 MB")
+                    if len(data) > max(0, remaining):
+                        raise HTTPException(status_code=400, detail="图片总大小超过 50 MB 限制")
+                    total_bytes += len(data)
+                    files_in.append((data, filename))
+            finally:
+                try:
+                    await form.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        else:
+            body = await _read_json_body(request)
+            content = str(body.get("content") or "").strip()
+            provider_field = str(body.get("provider") or "").strip()
+            model_field = str(body.get("model") or "").strip()
+        if not content and not files_in:
             raise HTTPException(status_code=400, detail="消息不能为空")
         if len(content) > MAX_MESSAGE_CHARS:
             raise HTTPException(status_code=400, detail=f"单条消息过长（最多 {MAX_MESSAGE_CHARS} 字符）")
@@ -1154,17 +1686,51 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
             raise HTTPException(status_code=404, detail="会话不存在")
         cfg = _read_config(read_config)
         proxy = _proxy_for(cfg)
-        provider_id = str(body.get("provider") or conv.get("provider") or "").strip().lower()
-        model_id = str(body.get("model") or conv.get("model") or "").strip()
+        provider_id = str(provider_field or conv.get("provider") or "").strip().lower()
+        model_id = str(model_field or conv.get("model") or "").strip()
         provider, model_id = resolve_model(cfg, provider_id, model_id)
+
+        settings = load_chat_settings()
+        max_count = int(settings.get("image_max_count") or DEFAULT_CHAT_SETTINGS["image_max_count"])
+        if len(files_in) > max_count:
+            raise HTTPException(status_code=400, detail=f"每条消息最多支持 {max_count} 张图片")
+        compressed_items: list[dict[str, Any]] = []
+        for data, filename in files_in:
+            try:
+                compressed = await asyncio.to_thread(
+                    compress_chat_image,
+                    data,
+                    filename,
+                    max_side=int(settings.get("image_max_side") or DEFAULT_CHAT_SETTINGS["image_max_side"]),
+                    quality=int(settings.get("image_quality") or DEFAULT_CHAT_SETTINGS["image_quality"]),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            compressed_items.append({"compressed": compressed, "filename": filename})
+
+        attachment_rows = await asyncio.to_thread(store_message_attachments, conversation_id, compressed_items)
+        attachment_ids = [row["id"] for row in attachment_rows]
 
         updates: dict[str, Any] = {"provider": provider_id, "model": model_id}
         current_title = str(conv.get("title") or "").strip()
         if not current_title or current_title == "新对话":
-            updates["title"] = _make_title(content)
+            updates["title"] = _make_title(content or "图片对话")
         updated_conv = update_conversation(conversation_id, **updates) or conv
-        user_message = add_message(conversation_id, "user", content, model=model_id)
-        history_messages = list_messages(conversation_id)
+        try:
+            user_message = add_message(conversation_id, "user", content, model=model_id, attachments=attachment_ids)
+            if attachment_ids:
+                link_attachments(attachment_ids, int(user_message["id"]))
+        except Exception:
+            if attachment_ids:
+                delete_attachments(attachment_ids)
+            raise
+        history_messages = hydrate_messages_with_attachments(conversation_id, list_messages(conversation_id))
+        user_attachment_public: list[dict[str, Any]] = []
+        user_message_id = int(user_message.get("id") or 0)
+        for item in history_messages:
+            if int(item.get("id") or 0) == user_message_id:
+                user_attachment_public = [_attachment_public(att) for att in _message_attachment_rows(item)]
+                break
 
         async def event_stream() -> AsyncIterator[str]:
             settings = load_chat_settings()
@@ -1181,9 +1747,10 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
                 {
                     "type": "meta",
                     "conversation": _public_conversation(updated_conv),
-                    "user_message_id": user_message["id"],
+                    "user_message_id": user_message_id,
                     "provider": provider_id,
                     "model": model_id,
+                    "attachments": user_attachment_public,
                 }
             )
             try:
@@ -1193,12 +1760,12 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
                     msg
                     for msg in history_messages
                     if msg.get("role") in ("user", "assistant")
-                    and str(msg.get("content") or "").strip()
+                    and (str(msg.get("content") or "").strip() or message_has_attachments(msg))
                     and int(msg.get("id") or 0) > summary_id
                 ]
                 memories = list_memories(only_enabled=True)
                 estimate = estimate_tokens(_compose_system_prompt(settings, str(updated_conv.get("summary") or ""), memories))
-                estimate += estimate_messages_tokens([{"content": str(m.get("content") or "")} for m in unsummarized])
+                estimate += estimate_messages_tokens(unsummarized)
                 if settings.get("auto_summary", True) and estimate > int(budget * SUMMARY_TRIGGER_RATIO) and len(unsummarized) >= 2:
                     yield _sse({"type": "status", "message": "正在整理较早的对话上下文…"})
                 upstream_messages, conv_after, summary_updated, memories_added = await prepare_chat_context(
@@ -1350,6 +1917,7 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
 
 __all__ = [
     "CHAT_DB_PATH",
+    "CHAT_UPLOAD_DIR",
     "PROVIDER_DEFS",
     "DEFAULT_CHAT_SETTINGS",
     "ChatUpstreamError",
@@ -1371,6 +1939,16 @@ __all__ = [
     "save_chat_settings",
     "estimate_tokens",
     "estimate_messages_tokens",
+    "compress_chat_image",
+    "estimate_image_tokens",
+    "attachment_file_path",
+    "get_attachment",
+    "list_conversation_attachments",
+    "store_message_attachments",
+    "link_attachments",
+    "delete_attachments",
+    "hydrate_messages_with_attachments",
+    "build_upstream_history",
     "fetch_upstream_models",
     "stream_upstream_chat",
     "complete_upstream_chat",

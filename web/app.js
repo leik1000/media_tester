@@ -3406,10 +3406,6 @@ const app = createApp({
             resolution: '1080p',
             duration: 5,
             count: 1,
-            startFrame: '',
-            endFrame: '',
-            startFrameFile: null,
-            endFrameFile: null,
             sourceVideo: '',
             sourceVideoFile: null,
             videoReference: '',
@@ -3419,6 +3415,18 @@ const app = createApp({
             generateAudio: null,
             promptEnhance: false,
             negativePrompt: '',
+        });
+
+        // 首帧 / 尾帧槽位（单选角色，交互参考参考图：支持从画廊拖入、拖入本地图片、手动填写 URL）
+        const FRAME_ROLE_LABELS = { startFrame: '首帧图片', endFrame: '尾帧图片' };
+        const FRAME_ROLE_SHORTS = { startFrame: '首帧', endFrame: '尾帧' };
+        const createFrameSlot = () => ({
+            url: '', file: null, fileKey: '', name: '', source: '', thumbnailUrl: '',
+            localPreview: '', error: '', notice: '',
+        });
+        const videoFrames = reactive({
+            startFrame: createFrameSlot(),
+            endFrame: createFrameSlot(),
         });
 
         const imageModelOptions = Object.keys(IMAGE_MODEL_CAPS);
@@ -3506,6 +3514,196 @@ const app = createApp({
             }
         };
 
+        // ------------------------------------------------------------------
+        // 首帧 / 尾帧槽位操作（与参考图的 onReferenceDrop 对齐）
+        //   - 画廊拖入：直接用 R2 url + thumbnailUrl（提交时后端原样保留 R2 地址）
+        //   - 本地文件：保留 File，提交时走 start_frame_file / end_frame_file 上传 R2
+        //   - URL 文本：只填 URL，提交时走 start_frame / end_frame（外链由后端转存 R2）
+        // ------------------------------------------------------------------
+        const frameSlot = (role) => (role in videoFrames ? videoFrames[role] : null);
+
+        const revokeFramePreview = (slot) => {
+            if (slot && slot.localPreview) {
+                URL.revokeObjectURL(slot.localPreview);
+                slot.localPreview = '';
+            }
+        };
+
+        const resetFrameSlot = (slot, fields = {}) => {
+            if (!slot) return;
+            revokeFramePreview(slot);
+            Object.assign(slot, createFrameSlot(), fields);
+        };
+
+        const clearVideoFrame = (role) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            if (!slot.url && !slot.file && !slot.name && !slot.error && !slot.notice && !slot.source && !slot.thumbnailUrl) return;
+            resetFrameSlot(slot);
+        };
+
+        const frameHasValue = (role) => {
+            const slot = frameSlot(role);
+            return Boolean(slot && (slot.file || String(slot.url || '').trim()));
+        };
+
+        const frameUrlName = (url) => String(url || '').split('/').pop()?.split('?')[0] || 'URL 图片';
+
+        const setVideoFrameFile = (role, file, extraCount = 0) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            if (!file) { clearVideoFrame(role); return; }
+            const label = FRAME_ROLE_SHORTS[role] || '图片';
+            const validType = String(file.type || '').startsWith('image/');
+            const tooLarge = Number(file.size || 0) > 20 * 1024 * 1024;
+            if (!validType || tooLarge) {
+                resetFrameSlot(slot, {
+                    name: file.name || '本地文件',
+                    source: 'local',
+                    error: !validType ? `${label}仅支持图片文件（JPG / PNG / WebP / GIF）` : `${label}不能超过 20 MB`,
+                });
+                return;
+            }
+            resetFrameSlot(slot, {
+                file,
+                fileKey: `${file.name}:${file.size}:${file.lastModified}`,
+                name: file.name || '本地图片',
+                source: 'local',
+                localPreview: URL.createObjectURL(file),
+                notice: extraCount > 0 ? `一次只能放入 1 张图片，已使用第一张（共拖入 ${extraCount + 1} 个文件）` : '',
+            });
+        };
+
+        const setVideoFrameFromGallery = (role, item) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            const url = String(item && item.url || '').trim();
+            if (!/^https?:\/\//i.test(url)) {
+                slot.error = '只能拖入已完成的画廊图片（需要 http/https 图片地址）';
+                return;
+            }
+            const thumbnailUrl = String(item.thumbnailUrl || '').trim();
+            resetFrameSlot(slot, {
+                url,
+                thumbnailUrl: /^https?:\/\//i.test(thumbnailUrl) ? thumbnailUrl : '',
+                name: String(item.name || '').trim() || frameUrlName(url),
+                source: 'gallery',
+            });
+        };
+
+        const setVideoFrameFromUrl = (role, text) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            const url = String(text || '').split(/\r?\n/).map(line => line.trim()).find(Boolean) || '';
+            if (!url) return;
+            if (!/^https?:\/\//i.test(url)) {
+                slot.error = '图片地址必须是完整的 HTTP(S) URL';
+                return;
+            }
+            resetFrameSlot(slot, { url, name: frameUrlName(url), source: 'url' });
+        };
+
+        // 手动编辑 URL 输入框：以文本为准，清掉本地文件 / 画廊缩略图状态
+        const setVideoFrameUrl = (role, value) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            const url = String(value || '').trim();
+            revokeFramePreview(slot);
+            slot.url = String(value || '');
+            slot.file = null;
+            slot.fileKey = '';
+            slot.thumbnailUrl = '';
+            slot.error = '';
+            slot.notice = '';
+            if (!url) {
+                slot.source = '';
+                slot.name = '';
+            } else {
+                slot.source = 'url';
+                slot.name = frameUrlName(url);
+            }
+        };
+
+        // 拖拽放下：本地文件 > 画廊图片 > URL/纯文本
+        const onVideoFrameDrop = (role, event) => {
+            const slot = frameSlot(role);
+            const transfer = event && event.dataTransfer;
+            if (!slot || !transfer) return;
+            if (event.preventDefault) event.preventDefault();
+            if (transfer.files && transfer.files.length) {
+                const files = Array.from(transfer.files);
+                setVideoFrameFile(role, files[0], Math.max(0, files.length - 1));
+                return;
+            }
+            const gallery = transfer.getData('application/x-media-tester-image');
+            if (gallery) {
+                try {
+                    setVideoFrameFromGallery(role, JSON.parse(gallery));
+                    return;
+                } catch (_) { /* 回退到 URL 文本 */ }
+            }
+            const url = transfer.getData('application/x-media-tester-url') || transfer.getData('text/plain');
+            if (url && url.trim()) {
+                setVideoFrameFromUrl(role, url);
+                return;
+            }
+            slot.error = '未识别到图片：请拖入画廊图片、本地图片文件，或可直接粘贴的图片 URL';
+        };
+
+        const onVideoFrameFilePick = (role, file) => {
+            setVideoFrameFile(role, file || null);
+        };
+
+        const appendVideoFrameField = (payload, role, urlField, fileField) => {
+            const slot = frameSlot(role);
+            if (!slot) return;
+            if (slot.file) {
+                payload.append(fileField, slot.file, slot.file.name || `${role}.png`);
+                return;
+            }
+            const url = String(slot.url || '').trim();
+            if (url) payload.append(urlField, url);
+        };
+
+        const serializeVideoFrames = () => Object.fromEntries(['startFrame', 'endFrame'].map(role => {
+            const slot = frameSlot(role);
+            return [role, {
+                url: slot ? slot.url || '' : '',
+                thumbnailUrl: slot ? slot.thumbnailUrl || '' : '',
+                name: slot ? slot.name || '' : '',
+                source: slot ? slot.source || '' : '',
+            }];
+        }));
+
+        const restoreVideoFrames = (savedVideo) => {
+            const savedFrames = savedVideo && savedVideo.frames && typeof savedVideo.frames === 'object' ? savedVideo.frames : null;
+            ['startFrame', 'endFrame'].forEach(role => {
+                const slot = frameSlot(role);
+                if (!slot) return;
+                resetFrameSlot(slot);
+                const saved = savedFrames && savedFrames[role] && typeof savedFrames[role] === 'object' ? savedFrames[role] : null;
+                let url = '';
+                let thumbnailUrl = '';
+                let name = '';
+                let source = '';
+                if (saved) {
+                    url = String(saved.url || '').trim();
+                    thumbnailUrl = String(saved.thumbnailUrl || '').trim();
+                    name = String(saved.name || '').trim();
+                    source = String(saved.source || '').trim();
+                } else if (typeof savedVideo?.[role] === 'string') {
+                    // 旧配置兼容：video.startFrame / video.endFrame 字符串
+                    url = savedVideo[role].trim();
+                }
+                if (!/^https?:\/\//i.test(url)) return;
+                if (!/^https?:\/\//i.test(thumbnailUrl)) thumbnailUrl = '';
+                slot.url = url;
+                slot.thumbnailUrl = thumbnailUrl;
+                slot.name = name || frameUrlName(url);
+                slot.source = ['local', 'gallery', 'url'].includes(source) ? (source === 'local' ? 'url' : source) : (thumbnailUrl ? 'gallery' : 'url');
+            });
+        };
+
         const normalizeVideoSettings = () => {
             if (!VIDEO_MODEL_CAPS[video.model]) video.model = DEFAULT_VIDEO_MODEL;
             const cap = currentVideoCapability.value;
@@ -3531,8 +3729,8 @@ const app = createApp({
                 if (!counts.includes(value)) video.count = counts.includes(cap.defaults.count) ? cap.defaults.count : counts[0];
             }
             if (!videoNegativePromptEnabled.value) video.negativePrompt = '';
-            if (!videoRoleAllowed('startFrame')) { video.startFrame = ''; video.startFrameFile = null; }
-            if (!videoRoleAllowed('endFrame')) { video.endFrame = ''; video.endFrameFile = null; }
+            if (!videoRoleAllowed('startFrame')) clearVideoFrame('startFrame');
+            if (!videoRoleAllowed('endFrame')) clearVideoFrame('endFrame');
             if (!videoRoleAllowed('sourceVideo')) { video.sourceVideo = ''; video.sourceVideoFile = null; }
             if (!videoRoleAllowed('videoRef')) { video.videoUrls = ''; videoReferenceFiles.value = []; }
             if (!videoRoleAllowed('audioRef')) { video.audioUrls = ''; audioReferenceFiles.value = []; }
@@ -3632,9 +3830,12 @@ const app = createApp({
             },
         });
 
+        // 视频配置：槽位里的 File / blob 预览不落库，只保存 url / thumbnailUrl / name / source
+        const serializeVideoSettings = () => ({ ...video, frames: serializeVideoFrames() });
+
         const saveCurrentConfig = async () => {
             clearTimeout(saveConfigTimer);
-            const payload = JSON.stringify({ config: serializeConfig(), image, video,
+            const payload = JSON.stringify({ config: serializeConfig(), image, video: serializeVideoSettings(),
                 referenceImages: Object.fromEntries(['image', 'video'].map(target => [target,
                     referenceImages[target].filter(item => item.status === 'ready').map(item => ({
                         id: item.id, source: item.source, name: item.name, url: item.url,
@@ -3694,7 +3895,11 @@ const app = createApp({
                 });
             }
             Object.assign(image, savedData.image || {});
-            Object.assign(video, savedData.video || {});
+            const savedVideo = savedData.video && typeof savedData.video === 'object' ? savedData.video : {};
+            Object.keys(video).forEach(key => {
+                if (Object.prototype.hasOwnProperty.call(savedVideo, key)) video[key] = savedVideo[key];
+            });
+            restoreVideoFrames(savedVideo);
             normalizeImageSettings();
             normalizeVideoSettings();
             ['image', 'video'].forEach(target => {
@@ -3772,7 +3977,7 @@ const app = createApp({
             await loadPersistedTasks(1);
         };
 
-        watch([config, image, video, referenceImages], () => {
+        watch([config, image, video, referenceImages, videoFrames], () => {
             if (!configLoaded.value) return;
             clearTimeout(saveConfigTimer);
             saveConfigTimer = setTimeout(() => {
@@ -3847,6 +4052,7 @@ const app = createApp({
             }
         };
 
+        // sourceVideo 等普通文件字段使用（首帧/尾帧改由 videoFrames 槽位管理）
         const onVideoFileChange = (field, event) => {
             const file = (event.target.files || [])[0] || null;
             video[field] = file;
@@ -3989,6 +4195,7 @@ const app = createApp({
             Object.values(referenceImages).flat().forEach(item => {
                 if (item.localPreview) URL.revokeObjectURL(item.localPreview);
             });
+            ['startFrame', 'endFrame'].forEach(role => revokeFramePreview(frameSlot(role)));
         });
 
         const createPlaceholder = (item) => {
@@ -4233,6 +4440,12 @@ const app = createApp({
             if (videoRoleAllowed('audioRef') && (String(video.audioUrls || '').trim() || audioReferenceFiles.value.length)) {
                 placeholder.logs.push(`[输入] 已附加参考音频链接/文件 ${countReferenceUrls(video.audioUrls) + audioReferenceFiles.value.length} 个。`);
             }
+            ['startFrame', 'endFrame'].forEach(role => {
+                const slot = frameSlot(role);
+                if (!slot || !videoRoleAllowed(role) || !frameHasValue(role)) return;
+                if (slot.file) placeholder.logs.push(`[输入] ${FRAME_ROLE_LABELS[role]}：本地文件 ${slot.name || slot.file.name}。`);
+                else placeholder.logs.push(`[输入] ${FRAME_ROLE_LABELS[role]}：${slot.source === 'gallery' ? '画廊图片' : 'URL'} ${String(slot.url || '').trim()}`);
+            });
             currentLogs.value = placeholder.logs;
 
             try {
@@ -4264,8 +4477,18 @@ const app = createApp({
                         throw new Error(`当前模式最多支持 ${maxAudios} 个参考音频。`);
                     }
                 }
-                const hasStart = Boolean(String(video.startFrame || '').trim() || video.startFrameFile);
-                const hasEnd = Boolean(String(video.endFrame || '').trim() || video.endFrameFile);
+                ['startFrame', 'endFrame'].forEach(role => {
+                    if (!videoRoleAllowed(role)) return;
+                    const slot = frameSlot(role);
+                    if (!slot) return;
+                    if (slot.error) throw new Error(`${FRAME_ROLE_LABELS[role]}：${slot.error}`);
+                    const url = String(slot.url || '').trim();
+                    if (!slot.file && url && !/^https?:\/\//i.test(url)) {
+                        throw new Error(`${FRAME_ROLE_LABELS[role]}必须是完整的 HTTP(S) 图片地址，请填写 URL、上传本地图片或从画廊拖入。`);
+                    }
+                });
+                const hasStart = frameHasValue('startFrame');
+                const hasEnd = frameHasValue('endFrame');
                 const hasSource = Boolean(String(video.sourceVideo || '').trim() || video.sourceVideoFile);
                 const hasImage = videoRoleAllowed('ref') && videoReferenceCount.value > 0;
                 const hasVideoRef = videoRoleAllowed('videoRef') && videoUrlCount > 0;
@@ -4291,12 +4514,10 @@ const app = createApp({
                 if (videoNegativePromptEnabled.value) payload.append('negative_prompt', video.negativePrompt || '');
                 payload.append('prompt_enhance', video.promptEnhance ? 'true' : 'false');
                 if (videoRoleAllowed('startFrame')) {
-                    if (video.startFrameFile) payload.append('start_frame_file', video.startFrameFile);
-                    else if (String(video.startFrame || '').trim()) payload.append('start_frame', String(video.startFrame).trim());
+                    appendVideoFrameField(payload, 'startFrame', 'start_frame', 'start_frame_file');
                 }
                 if (videoRoleAllowed('endFrame')) {
-                    if (video.endFrameFile) payload.append('end_frame_file', video.endFrameFile);
-                    else if (String(video.endFrame || '').trim()) payload.append('end_frame', String(video.endFrame).trim());
+                    appendVideoFrameField(payload, 'endFrame', 'end_frame', 'end_frame_file');
                 }
                 if (videoRoleAllowed('sourceVideo')) {
                     if (video.sourceVideoFile) payload.append('source_video_file', video.sourceVideoFile);
@@ -4407,6 +4628,7 @@ const app = createApp({
             currentVideoCapability, currentVideoVariant, videoVariantOptions, videoRatioOptions, videoResolutionOptions, videoDurationOptions, videoCountOptions,
             videoSoundEnabled, videoNegativePromptEnabled, videoPromptPolicy, videoGenerateAudio, videoRoleAllowed, videoRoleMax, videoRefDurationHint,
             onVideoFileChange, clearVideoFile,
+            videoFrames, onVideoFrameDrop, onVideoFrameFilePick, setVideoFrameUrl, clearVideoFrame,
             videoReferenceFiles, audioReferenceFiles,
             imageReferenceCount, videoReferenceCount, videoUrlReferenceCount, audioUrlReferenceCount, totalVideoMediaReferenceCount,
             onVideoReferenceFilesChange, onAudioReferenceFilesChange,
@@ -4479,6 +4701,81 @@ app.component('reference-images', {
                     <img :src="preview.url || preview.localPreview || preview.thumbnailUrl" :alt="preview.name" class="max-h-[85vh] max-w-full object-contain">
                 </div>
             </Teleport>
+        </section>
+    `,
+});
+
+// 首帧 / 尾帧单选槽位：拖拽 / 预览 / 点击上传 / URL 输入（交互对齐 reference-images）
+app.component('video-frame-slot', {
+    props: {
+        frame: { type: Object, required: true },
+        label: { type: String, default: '' },
+        short: { type: String, default: '图片' },
+    },
+    emits: ['drop', 'pick', 'url', 'clear'],
+    setup(props, { emit }) {
+        const dragOver = ref(false);
+        const imageFailed = ref(false);
+        const previewSrc = computed(() => String(props.frame.localPreview || props.frame.thumbnailUrl || props.frame.url || '').trim());
+        const fileInputKey = ref(0);
+        watch(previewSrc, () => { imageFailed.value = false; });
+        const sourceLabel = computed(() => ({ local: '本地文件', gallery: '画廊图片', url: 'URL 图片' }[props.frame.source] || ''));
+        const onDragEnter = (event) => {
+            if (event.dataTransfer && event.dataTransfer.types && event.dataTransfer.types.length) dragOver.value = true;
+        };
+        const onDragOver = () => { dragOver.value = true; };
+        const onDragLeave = (event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) dragOver.value = false;
+        };
+        const onDrop = (event) => {
+            dragOver.value = false;
+            emit('drop', event);
+        };
+        const onFileChange = (event) => {
+            const file = (event.target.files || [])[0] || null;
+            event.target.value = '';
+            fileInputKey.value += 1;
+            if (file) emit('pick', file);
+        };
+        const onUrlInput = (event) => emit('url', event.target.value);
+        return {
+            dragOver, imageFailed, previewSrc, sourceLabel, fileInputKey,
+            onDragEnter, onDragOver, onDragLeave, onDrop, onFileChange, onUrlInput,
+        };
+    },
+    template: `
+        <section class="min-w-0 flex-1" :aria-label="label">
+            <div class="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                <span class="font-medium text-gray-400">{{ label }}</span>
+                <span v-if="sourceLabel" class="shrink-0 text-[10px] text-indigo-300">{{ sourceLabel }}</span>
+            </div>
+            <div class="relative overflow-hidden rounded-xl border border-dashed transition duration-200"
+                 :class="dragOver ? 'border-indigo-400/80 bg-indigo-500/10 ring-2 ring-indigo-400/30' : (frame.error ? 'border-red-400/50 bg-red-950/20' : 'border-white/15 bg-white/[0.03] hover:border-indigo-400/60')"
+                 data-frame-drop
+                 @dragenter.prevent="onDragEnter" @dragover.prevent="onDragOver" @dragleave.prevent="onDragLeave" @drop.prevent.stop="onDrop">
+                <div v-if="previewSrc && !imageFailed" class="relative h-[96px] w-full bg-black/30">
+                    <img :src="previewSrc" class="h-full w-full object-cover" :alt="frame.name || label" draggable="false" @error="imageFailed = true">
+                    <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
+                    <span v-if="dragOver" class="pointer-events-none absolute inset-0 flex items-center justify-center bg-indigo-950/70 text-[11px] font-medium text-indigo-100">松开替换{{ short }}</span>
+                    <button type="button" class="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-sm leading-none text-white transition hover:bg-red-600" title="清空" aria-label="清空首尾帧图片" @click.stop="$emit('clear')">×</button>
+                    <label class="absolute bottom-1.5 right-1.5 cursor-pointer rounded-md border border-white/15 bg-black/60 px-2 py-0.5 text-[10px] text-gray-200 transition hover:bg-black/80">
+                        更换
+                        <input :key="'pick-' + fileInputKey" type="file" class="hidden" accept="image/*" @change="onFileChange">
+                    </label>
+                </div>
+                <label v-else class="flex h-[96px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 px-2 text-center text-[11px] text-gray-400 transition hover:text-gray-200">
+                    <input :key="'pick-' + fileInputKey" type="file" class="hidden" accept="image/*" @change="onFileChange">
+                    <svg class="h-5 w-5 text-indigo-300/80" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M4 6h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V7a1 1 0 011-1z"></path></svg>
+                    <span class="font-medium">{{ dragOver ? '松开设为' + short : '拖入画廊图片 / 点击上传' }}</span>
+                    <span v-if="!dragOver" class="text-[10px] text-gray-500">画廊结果图片可直接拖到这里</span>
+                </label>
+            </div>
+            <input type="text" class="glass-input mt-1.5 !py-1.5 text-xs" :value="frame.url" @input="onUrlInput"
+                   @dragover.prevent @drop.prevent.stop="onDrop"
+                   :placeholder="short + '图片 URL（可留空，直接拖入或上传）'" :aria-label="short + '图片 URL'">
+            <p v-if="frame.error" class="mt-1 text-[10px] leading-relaxed text-red-300">{{ frame.error }}</p>
+            <p v-else-if="frame.notice" class="mt-1 text-[10px] leading-relaxed text-amber-300/90">{{ frame.notice }}</p>
+            <p v-else-if="frame.name" class="mt-1 truncate text-[10px] text-gray-500" :title="frame.name">{{ frame.name }}</p>
         </section>
     `,
 });

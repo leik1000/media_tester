@@ -39,6 +39,17 @@
         return String(number);
     };
 
+    const formatBytes = (value) => {
+        const number = Number(value || 0);
+        if (!number) return '0 B';
+        if (number >= 1024 * 1024) return (number / (1024 * 1024)).toFixed(2) + ' MB';
+        if (number >= 1024) return Math.round(number / 1024) + ' KB';
+        return Math.round(number) + ' B';
+    };
+
+    const MAX_IMAGE_FILES_HARD_LIMIT = 8;
+    const MAX_IMAGE_ORIGINAL_BYTES = 20 * 1024 * 1024;
+
     const DEEP_CHAT_AUXILIARY_STYLE = `
         :host {
             display: block !important;
@@ -58,6 +69,11 @@
         .user-message-text { background-color: #4f46e5 !important; color: #ffffff !important; border-radius: 12px !important; }
         .ai-message-text { background-color: rgba(255, 255, 255, 0.065) !important; color: #e2e8f0 !important; border-radius: 12px !important; }
         .ai-message-text a { color: #a5b4fc !important; }
+        .image-message { background-color: transparent !important; padding: 0 !important; }
+        .image-message > *, .image-message > * > * { border-radius: 10px !important; }
+        .image-message img { max-height: 150px !important; width: auto !important; max-width: 100% !important; object-fit: cover !important; border-radius: 10px !important; }
+        #file-attachment-container { background-color: rgba(0, 0, 0, 0.25) !important; border-radius: 8px !important; }
+        .file-attachment { background-color: rgba(255, 255, 255, 0.08) !important; border-radius: 8px !important; }
         .ai-message-text pre, .user-message-text pre {
             background: rgba(0, 0, 0, 0.45) !important;
             border-radius: 6px !important;
@@ -127,6 +143,10 @@
                 auto_memory: true,
                 summary_model: '',
                 context_tokens: 32000,
+                image_max_side: 1568,
+                image_quality: 85,
+                image_max_count: 4,
+                image_history_count: 6,
             });
             const settingsLoaded = ref(false);
             const settingsSaving = ref(false);
@@ -245,10 +265,19 @@
                 if (typeof el.addMessage !== 'function') return;
                 (messages || []).forEach(message => {
                     const text = String(message.content || '').trim();
-                    if (!text && !(message.role === 'assistant' && message.error)) return;
+                    const attachments = Array.isArray(message.attachments) ? message.attachments : [];
                     if (message.role === 'user') {
-                        el.addMessage({ role: 'user', text });
-                    } else if (message.role === 'assistant') {
+                        const files = attachments
+                            .filter(att => att && att.url)
+                            .map(att => ({ src: att.url, type: 'image', name: att.name || 'image.jpg' }));
+                        if (!text && !files.length) return;
+                        const payload = { role: 'user', text };
+                        if (files.length) payload.files = files;
+                        el.addMessage(payload);
+                        return;
+                    }
+                    if (message.role === 'assistant') {
+                        if (!text && !message.error) return;
                         if (text) el.addMessage({ role: 'ai', text });
                         if (message.error) el.addMessage({ role: 'ai', text: `⚠️ ${message.error}` });
                     }
@@ -456,12 +485,20 @@
             };
 
             // ------------------------------------------------------------------ streaming
-            const runStream = async (content, controller, signals) => {
+            const summarizeCompression = (attachments) => {
+                const items = (attachments || []).filter(att => att && Number(att.original_size) > 0);
+                if (!items.length) return '';
+                const original = items.reduce((sum, att) => sum + Number(att.original_size || 0), 0);
+                const compressed = items.reduce((sum, att) => sum + Number(att.size_bytes || 0), 0);
+                return `图片已压缩：${formatBytes(original)} → ${formatBytes(compressed)}（${items.length} 张）`;
+            };
+
+            const runStream = async (content, files, controller, signals) => {
                 streaming.value = true;
                 statusText.value = '';
                 let conversationId = '';
                 let receivedText = false;
-                const eventState = { summaryUpdated: false, memoriesAdded: 0 };
+                const eventState = { summaryUpdated: false, memoriesAdded: 0, imageStatus: '' };
                 // deep-chat 流式模式：纯 error 响应（尚未收到任何文本）会触发组件内部 “No valid stream events”
                 // 异常并吞掉错误气泡，因此未输出文本时把错误作为普通 AI 气泡（⚠️ 前缀）展示。
                 const showStreamError = (message) => {
@@ -476,16 +513,29 @@
                 try {
                     conversationId = await ensureConversation();
                     const meta = parseModelValue(selectedModel.value);
-                    const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`, {
+                    const requestOptions = {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
+                        signal: controller.signal,
+                    };
+                    const attachedFiles = Array.isArray(files) ? files : [];
+                    if (attachedFiles.length) {
+                        // 带图片：multipart/form-data（content + files），由后端统一压缩后落盘
+                        const form = new FormData();
+                        form.append('content', content || '');
+                        if (meta.provider) form.append('provider', meta.provider);
+                        if (meta.model) form.append('model', meta.model);
+                        attachedFiles.forEach(file => form.append('files', file, file.name || 'image.png'));
+                        requestOptions.body = form;
+                        statusText.value = '正在上传并压缩图片…';
+                    } else {
+                        requestOptions.headers = { 'Content-Type': 'application/json' };
+                        requestOptions.body = JSON.stringify({
                             content,
                             provider: meta.provider || undefined,
                             model: meta.model || undefined,
-                        }),
-                        signal: controller.signal,
-                    });
+                        });
+                    }
+                    const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`, requestOptions);
                     if (!response.ok) {
                         const data = await response.json().catch(() => ({}));
                         throw new Error(data.detail || data.message || `请求失败（${response.status}）`);
@@ -499,6 +549,10 @@
                         if (event.type === 'meta') {
                             if (event.conversation) {
                                 currentConversation.value = { ...(currentConversation.value || {}), ...event.conversation };
+                            }
+                            if (Array.isArray(event.attachments) && event.attachments.length) {
+                                eventState.imageStatus = summarizeCompression(event.attachments);
+                                if (eventState.imageStatus) statusText.value = eventState.imageStatus;
                             }
                             if (event.summary_updated) eventState.summaryUpdated = true;
                             if (event.memories_added) {
@@ -552,15 +606,18 @@
                         }
                     }
                     if (signals.onClose) signals.onClose();
+                    const statusParts = [];
+                    if (eventState.imageStatus) statusParts.push(eventState.imageStatus);
                     if (eventState.summaryUpdated) {
-                        statusText.value = eventState.memoriesAdded
+                        statusParts.push(eventState.memoriesAdded
                             ? `已压缩较早对话为摘要，并新增 ${eventState.memoriesAdded} 条长期记忆`
-                            : '已压缩较早对话为摘要';
+                            : '已压缩较早对话为摘要');
                         loadMemories();
                     } else if (eventState.memoriesAdded) {
-                        statusText.value = `新增 ${eventState.memoriesAdded} 条长期记忆`;
+                        statusParts.push(`新增 ${eventState.memoriesAdded} 条长期记忆`);
                         loadMemories();
                     }
+                    if (statusParts.length) statusText.value = statusParts.join('；');
                     loadConversations();
                 } catch (error) {
                     if (error && error.name === 'AbortError') {
@@ -585,8 +642,35 @@
                 }
             };
 
+            const rejectChatRequest = (signals, message) => {
+                try { if (signals.onOpen) signals.onOpen(); } catch (error) { /* ignore */ }
+                try { signals.onResponse({ text: `⚠️ ${message}` }); } catch (error) { /* ignore */ }
+                try { if (signals.onClose) signals.onClose(); } catch (error) { /* ignore */ }
+            };
+
             const handleChatRequest = (body, signals) => {
-                const messages = Array.isArray(body && body.messages) ? body.messages : [];
+                // deep-chat 带图片附件时 handler 收到 FormData（files + message1..N JSON 字符串），纯文本时为 {messages: [...]}
+                const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+                let messages = [];
+                let files = [];
+                if (isFormData) {
+                    files = Array.from(body.getAll('files') || []).filter(file => file && typeof file === 'object' && typeof file.name === 'string');
+                    const entries = [];
+                    Array.from(body.keys()).forEach(key => {
+                        const match = /^message(\d+)$/.exec(String(key));
+                        if (!match) return;
+                        entries.push({ index: Number(match[1]), raw: body.get(key) });
+                    });
+                    entries.sort((a, b) => a.index - b.index);
+                    entries.forEach(entry => {
+                        try {
+                            const parsed = JSON.parse(String(entry.raw || ''));
+                            if (parsed && typeof parsed === 'object') messages.push(parsed);
+                        } catch (error) { /* ignore malformed message */ }
+                    });
+                } else {
+                    messages = Array.isArray(body && body.messages) ? body.messages : [];
+                }
                 let content = '';
                 for (let index = messages.length - 1; index >= 0; index -= 1) {
                     const message = messages[index];
@@ -595,12 +679,22 @@
                         break;
                     }
                 }
-                if (!content && body && body.text) content = String(body.text || '').trim();
-                if (!content) {
-                    if (signals.onOpen) signals.onOpen();
-                    signals.onResponse({ error: '消息不能为空' });
-                    if (signals.onClose) signals.onClose();
+                if (!content && !isFormData && body && body.text) content = String(body.text || '').trim();
+                if (!content && !files.length) {
+                    rejectChatRequest(signals, '消息不能为空');
                     return;
+                }
+                if (files.length) {
+                    const maxCount = Number(settingsForm.image_max_count) || 4;
+                    if (files.length > maxCount) {
+                        rejectChatRequest(signals, `每条消息最多支持 ${maxCount} 张图片（可在“记忆与设置 → 对话设置”中调整）`);
+                        return;
+                    }
+                    const oversized = files.find(file => Number(file.size || 0) > MAX_IMAGE_ORIGINAL_BYTES);
+                    if (oversized) {
+                        rejectChatRequest(signals, `图片“${oversized.name}”超过 20 MB，请压缩或更换后再发送`);
+                        return;
+                    }
                 }
                 const controller = new AbortController();
                 currentAbort = controller;
@@ -609,7 +703,7 @@
                         try { controller.abort(); } catch (error) { /* ignore */ }
                     };
                 }
-                runStream(content, controller, signals);
+                runStream(content, files, controller, signals);
             };
 
             // ------------------------------------------------------------------ deep-chat element
@@ -626,11 +720,17 @@
                     stream: true,
                     handler: (body, signals) => handleChatRequest(body, signals),
                 };
+                // 图片附件：输入框左侧图片按钮 / 粘贴图片 / 拖拽图片（后端统一压缩后再发给大模型）
+                // 组件层上限设为硬上限 8，实际生效的张数上限（默认 4）由发送前校验 + 后端兜底
+                el.images = {
+                    files: { acceptedFormats: 'image/*', maxNumberOfFiles: MAX_IMAGE_FILES_HARD_LIMIT },
+                    button: { position: 'inside-start', tooltip: true },
+                };
                 el.introMessage = {
-                    text: '你好！我是媒体测试工具的 AI 助手，可以帮你写提示词、分析生成结果或解答问题。',
+                    text: '你好！我是媒体测试工具的 AI 助手，可以帮你写提示词、分析生成结果或解答问题。点击输入框左侧的图片按钮、粘贴或拖入图片即可发送图片（会先压缩再发给模型）。',
                 };
                 el.textInput = {
-                    placeholder: { text: '输入消息，Enter 发送，Shift+Enter 换行…', style: { color: '#64748b' } },
+                    placeholder: { text: '输入消息，Enter 发送，Shift+Enter 换行；可粘贴或拖入图片…', style: { color: '#64748b' } },
                     styles: {
                         text: { color: '#f1f5f9' },
                         container: {
@@ -898,6 +998,28 @@
                                 <label class="mb-1.5 block text-xs font-medium text-gray-400">上下文预算：{{ settingsForm.context_tokens }} tokens</label>
                                 <input type="range" min="8000" max="128000" step="4000" v-model.number="settingsForm.context_tokens" class="w-full accent-indigo-500">
                                 <p class="mt-1 text-[10px] leading-relaxed text-gray-500">输入超过预算约 72% 时，会把较早消息连同旧摘要合并为新摘要；完整原始消息仍保留在数据库中。</p>
+                            </div>
+                            <div class="rounded-xl border border-white/10 bg-white/[0.02] p-2.5 space-y-2.5">
+                                <p class="text-xs font-semibold text-gray-300">图片压缩（发送给大模型前在服务端处理）</p>
+                                <div>
+                                    <label class="mb-1 block text-[11px] text-gray-400">最长边：{{ settingsForm.image_max_side }} px · JPEG 质量：{{ settingsForm.image_quality }}</label>
+                                    <div class="flex items-center gap-2">
+                                        <input type="range" min="512" max="2048" step="64" v-model.number="settingsForm.image_max_side" class="w-full accent-indigo-500" title="压缩后图片最长边像素">
+                                        <input type="range" min="60" max="95" step="5" v-model.number="settingsForm.image_quality" class="w-full accent-indigo-500" title="JPEG 质量">
+                                    </div>
+                                    <p class="mt-1 text-[10px] leading-relaxed text-gray-500">大图会等比缩放到最长边以内并重新编码为 JPEG（目标 ≤ 600 KB，超限自动降质量 / 继续缩小）。</p>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="mb-1 block text-[11px] text-gray-400">每条消息最多图片数：{{ settingsForm.image_max_count }}</label>
+                                        <input type="range" min="1" max="8" step="1" v-model.number="settingsForm.image_max_count" class="w-full accent-indigo-500">
+                                    </div>
+                                    <div>
+                                        <label class="mb-1 block text-[11px] text-gray-400">每次回发历史图片数：{{ settingsForm.image_history_count }}</label>
+                                        <input type="range" min="0" max="20" step="1" v-model.number="settingsForm.image_history_count" class="w-full accent-indigo-500">
+                                    </div>
+                                </div>
+                                <p class="text-[10px] leading-relaxed text-gray-500">仅最近 N 张历史图片会随请求重新发给模型（合计 ≤ 4 MB），更早的图片在上下文中用“[图片]”占位，但会话记录和图片文件仍保留。</p>
                             </div>
                             <div class="flex items-center gap-2">
                                 <button type="button" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40" :disabled="settingsSaving" @click="saveSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button>

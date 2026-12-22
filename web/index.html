@@ -334,30 +334,12 @@
                             @retry="importReference('video', $event)"></reference-images>
 
                         <div v-if="videoRoleAllowed('startFrame') || videoRoleAllowed('endFrame')" class="flex gap-4">
-                            <div v-if="videoRoleAllowed('startFrame')" class="flex-1 min-w-0">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">首帧图片（startFrame）</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.startFrame" placeholder="首帧图片 URL（或下方上传）">
-                                <div class="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
-                                    <label class="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-indigo-200 hover:bg-white/10">
-                                        上传
-                                        <input type="file" class="hidden" accept="image/*" @change="onVideoFileChange('startFrameFile', $event)">
-                                    </label>
-                                    <span v-if="video.startFrameFile" class="min-w-0 truncate">{{ video.startFrameFile.name }}</span>
-                                    <button v-if="video.startFrameFile" type="button" class="text-gray-400 hover:text-white" @click="clearVideoFile('startFrameFile')">×</button>
-                                </div>
-                            </div>
-                            <div v-if="videoRoleAllowed('endFrame')" class="flex-1 min-w-0">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">尾帧图片（endFrame）</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.endFrame" placeholder="尾帧图片 URL（或下方上传）">
-                                <div class="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
-                                    <label class="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-indigo-200 hover:bg-white/10">
-                                        上传
-                                        <input type="file" class="hidden" accept="image/*" @change="onVideoFileChange('endFrameFile', $event)">
-                                    </label>
-                                    <span v-if="video.endFrameFile" class="min-w-0 truncate">{{ video.endFrameFile.name }}</span>
-                                    <button v-if="video.endFrameFile" type="button" class="text-gray-400 hover:text-white" @click="clearVideoFile('endFrameFile')">×</button>
-                                </div>
-                            </div>
+                            <video-frame-slot v-if="videoRoleAllowed('startFrame')" label="首帧图片（startFrame）" short="首帧" :frame="videoFrames.startFrame"
+                                @drop="onVideoFrameDrop('startFrame', $event)" @pick="onVideoFrameFilePick('startFrame', $event)"
+                                @url="setVideoFrameUrl('startFrame', $event)" @clear="clearVideoFrame('startFrame')"></video-frame-slot>
+                            <video-frame-slot v-if="videoRoleAllowed('endFrame')" label="尾帧图片（endFrame）" short="尾帧" :frame="videoFrames.endFrame"
+                                @drop="onVideoFrameDrop('endFrame', $event)" @pick="onVideoFrameFilePick('endFrame', $event)"
+                                @url="setVideoFrameUrl('endFrame', $event)" @clear="clearVideoFrame('endFrame')"></video-frame-slot>
                         </div>
 
                         <div v-if="videoRoleAllowed('videoRef')">
@@ -711,6 +693,6 @@
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
     <script src="/static/chat.js?v=20261222-chat"></script>
-    <script src="/static/app.js?v=20261222-chat"></script>
+    <script src="/static/app.js?v=20261222-frames"></script>
 </body>
 </html>
