@@ -43,6 +43,40 @@ for generation and edits. For example, `2K` and `9:16` become
 `"size": "1152x2048"`. No separate `aspect_ratio` is sent. Seedream remains limited
 to `1K` and `2K`, and also supports `9:21` (e.g. `"size": "960x2240"` at `2K`).
 
+### AI chat sidebar
+
+The right side has a collapsible AI chat rail. The chat UI (message bubbles, streaming output, Markdown,
+stop button) is rendered by the bundled [deep-chat](https://deepchat.dev) web component
+(`web/vendor/deepChat.js`, MIT); conversations, context compression and memory are handled by this app's backend.
+
+Configure the providers in **系统配置 → AI 对话模型** (stored in `data/config.db` as `config.chatProviders`):
+
+- **DeepSeek**: Base URL (default `https://api.deepseek.com`) + API Key + optional model list
+- **GPT**: Base URL (default `https://api.openai.com/v1`, also works with any OpenAI-compatible relay) + API Key + optional model list
+
+API keys stay on the server and are never sent back to the browser. When the model list is left empty the backend
+fetches `{baseUrl}/models` and filters out non-chat models; if that fails it falls back to the provider default models
+and shows the error. Saving the system configuration refreshes the model picker in the chat rail. The general proxy
+setting (`启用代理` + `代理地址`) is used for upstream chat requests; disable it for local/plain-HTTP relays.
+
+Chat features:
+
+- conversation list (switch / rename / delete), model picker per conversation, Enter to send / Shift+Enter for newline, stop button
+- streaming replies with reasoning folded into the reply bubble (`reasoning_content` is stored with the message), token usage shown in the footer
+- **long conversations**: every message is kept in `data/chat.db`. Before a request is sent, if the estimated input
+  exceeds ~72% of the context budget (default 32000 tokens, configurable 4000–200000), older messages plus the previous
+  rolling summary are merged into a new summary by a cheap summary model (defaults to another configured provider, or
+  pick one explicitly in 对话设置). Raw messages are never deleted; the UI still shows the full history.
+- **long-term memory**: when history is compressed the backend also extracts durable user facts/preferences into
+  `chat_memories`; memories can be added, enabled/disabled or deleted in the chat panel and are injected into the
+  system prompt on every request.
+- settings panel: system prompt, auto summary toggle, auto memory toggle, summary model, context budget
+
+Chat backend endpoints (all require login): `GET /api/chat/models`, `/api/chat/conversations` (list/create),
+`/api/chat/conversations/{id}` (get/patch/delete), `POST /api/chat/conversations/{id}/messages` (SSE stream),
+`/api/chat/memories` (list/create/patch/delete), `/api/chat/settings` (get/put).
+Chat data lives in `data/chat.db`; the existing `./data` volume in `docker-compose.yml` already persists it.
+
 Run:
 
 Copy `.env.example` to `.env` and fill in the R2 credentials before starting.
@@ -126,12 +160,14 @@ thumbnail extraction and Range reads. Test objects are removed automatically.
 Files:
 
 - `app.py`: FastAPI Web Server
-- `web/`: Web Frontend (HTML/JS/Tailwind)
+- `chat_backend.py`: AI chat backend (OpenAI-compatible streaming proxy, SQLite conversations/rolling summary/long-term memory)
+- `web/`: Web Frontend (HTML/JS/Tailwind); `web/chat.js` is the right-side chat panel, `web/vendor/deepChat.js` is the bundled deep-chat component
+- `tests/test_chat_backend.py`: chat tests (provider discovery, store, SSE API, summary compression, memory extraction)
 - `tests/run_video_availability_check.py`: video test logic
 - `tests/run_gemini_image_check.py`: image request logic. Gemini models use `generateContent`; GPT Image and Seedream models use `/v1/images/generations` and `/v1/images/edits`.
 
 Notes:
 
-- Configurations are auto-saved to the server-side SQLite database at `data/config.db`.
+- Configurations are auto-saved to the server-side SQLite database at `data/config.db` (chat provider keys are part of it; chat history/memories are in `data/chat.db`).
 - Change the default login password before exposing the service on a public server.
 - For OpenAI Images compatible models, leave reference images empty for text-to-image. Add image URLs to test image-to-image via `/v1/images/edits`.

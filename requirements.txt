@@ -5,3 +5,4 @@ python-multipart
 Pillow
 boto3
 python-dotenv
+httpx

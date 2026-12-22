@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 import requests
 import r2_storage as r2
+import chat_backend
 
 from tests import run_gemini_image_check as image_runner
 from tests import run_video_availability_check as video_runner
@@ -1286,3 +1287,11 @@ def get_task_status(internal_task_id: str, detail: bool = False):
     if task:
         return task
     return JSONResponse(status_code=404, content={"message": "Task not found"})
+
+
+# ---------------------------------------------------------------------------
+# LLM 对话（右侧聊天栏：OpenAI 兼容流式转发 + 会话/摘要/长期记忆）
+# 模型配置来自系统设置 config.chatProviders（deepseek / gpt），不读取其它配置文件。
+# ---------------------------------------------------------------------------
+chat_backend.init_chat_db()
+app.include_router(chat_backend.build_chat_router(read_saved_config))

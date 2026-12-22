@@ -3371,7 +3371,11 @@ const app = createApp({
             gemini31FlashImageApiKey: '',
             gemini31FlashLiteImageApiKey: '',
             geminiNanoBanana21ApiKey: '',
-            videoApiKeys: Object.fromEntries(Object.keys(VIDEO_MODEL_CAPS).map(model => [model, '']))
+            videoApiKeys: Object.fromEntries(Object.keys(VIDEO_MODEL_CAPS).map(model => [model, ''])),
+            chatProviders: {
+                deepseek: { baseUrl: 'https://api.deepseek.com', apiKey: '', models: '' },
+                gpt: { baseUrl: 'https://api.openai.com/v1', apiKey: '', models: '' },
+            },
         });
 
         const authSettings = reactive({
@@ -3596,6 +3600,9 @@ const app = createApp({
             showSystemConfig.value = true;
         };
 
+        // 右侧 AI 对话栏“打开系统配置”按钮通过自定义事件唤起本弹窗
+        window.addEventListener('mt:open-system-config', openSystemConfig);
+
         const closeSystemConfig = () => {
             showSystemConfig.value = false;
         };
@@ -3619,6 +3626,10 @@ const app = createApp({
             gemini31FlashLiteImageApiKey: config.gemini31FlashLiteImageApiKey,
             geminiNanoBanana21ApiKey: config.geminiNanoBanana21ApiKey,
             videoApiKeys: { ...config.videoApiKeys },
+            chatProviders: {
+                deepseek: { ...config.chatProviders.deepseek },
+                gpt: { ...config.chatProviders.gpt },
+            },
         });
 
         const saveCurrentConfig = async () => {
@@ -3647,6 +3658,7 @@ const app = createApp({
                 await saveCurrentConfig();
                 await updateAuth();
                 systemSettings.message = '系统配置已保存。';
+                window.dispatchEvent(new CustomEvent('mt:config-saved'));
             } catch (e) {
                 systemSettings.message = e.message || '保存系统配置失败';
             } finally {
@@ -3656,7 +3668,7 @@ const app = createApp({
 
         const applySavedConfig = (savedData) => {
             const savedConfig = savedData.config || {};
-            Object.keys(config).filter(key => key !== 'videoApiKeys').forEach(key => {
+            Object.keys(config).filter(key => key !== 'videoApiKeys' && key !== 'chatProviders').forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(savedConfig, key)) {
                     config[key] = savedConfig[key];
                 }
@@ -3665,6 +3677,19 @@ const app = createApp({
                 Object.keys(VIDEO_MODEL_CAPS).forEach(model => {
                     if (Object.prototype.hasOwnProperty.call(savedConfig.videoApiKeys, model)) {
                         config.videoApiKeys[model] = savedConfig.videoApiKeys[model] || '';
+                    }
+                });
+            }
+            if (savedConfig.chatProviders && typeof savedConfig.chatProviders === 'object' && !Array.isArray(savedConfig.chatProviders)) {
+                ['deepseek', 'gpt'].forEach(providerId => {
+                    const savedProvider = savedConfig.chatProviders[providerId];
+                    if (savedProvider && typeof savedProvider === 'object') {
+                        const target = config.chatProviders[providerId];
+                        ['baseUrl', 'apiKey', 'models'].forEach(field => {
+                            if (Object.prototype.hasOwnProperty.call(savedProvider, field)) {
+                                target[field] = savedProvider[field] == null ? '' : String(savedProvider[field]);
+                            }
+                        });
                     }
                 });
             }
@@ -4457,5 +4482,9 @@ app.component('reference-images', {
         </section>
     `,
 });
+
+// deep-chat 是原生 Web Component，不需要 Vue 解析；右侧对话栏由 chat.js 注册
+app.config.compilerOptions.isCustomElement = (tag) => tag === 'deep-chat';
+if (window.MediaTesterChat) app.component('chat-panel', window.MediaTesterChat);
 
 app.mount('#app');
