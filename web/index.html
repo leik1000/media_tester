@@ -238,91 +238,114 @@
                             <select class="glass-input text-sm appearance-none" v-model="video.model">
                                 <option v-for="modelName in videoModelOptions" :key="modelName" class="bg-gray-900" :value="modelName">{{ modelName }}</option>
                             </select>
+                            <p class="mt-1.5 text-[11px] text-gray-500">{{ currentVideoCapability.description }}</p>
                         </div>
                         <div class="rounded-xl border border-white/10 bg-white/[0.025] p-2.5">
                             <label class="block text-xs font-medium text-gray-400 mb-1.5">{{ video.model }} Key</label>
                             <input type="password" class="glass-input text-sm" v-model="config.videoApiKeys[video.model]" placeholder="此模型 API Key">
                         </div>
                         <div>
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5">提示词</label>
-                            <textarea class="glass-input text-sm resize-none" v-model="video.prompt" rows="2" placeholder="例如：电影感蜂鸟飞过阳光花园..."></textarea>
-                        </div>
-                        <div class="flex gap-4">
-                            <div class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">比例</label>
-                                <select class="glass-input text-sm appearance-none" v-model="video.aspectRatio">
-                                    <option v-for="ratio in currentVideoCapability.ratios" :key="ratio" class="bg-gray-900" :value="ratio">{{ ratio }}</option>
-                                </select>
-                            </div>
-                            <div v-if="videoSupportsResolution" class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">分辨率</label>
-                                <select class="glass-input text-sm appearance-none" v-model="video.resolution">
-                                    <option v-for="resolution in currentVideoCapability.resolutions" :key="resolution" class="bg-gray-900" :value="resolution">{{ resolution }}</option>
-                                </select>
-                            </div>
+                            <label class="block text-xs font-medium text-gray-400 mb-1.5">生成模式（变体）</label>
+                            <select class="glass-input text-sm appearance-none" v-model="video.variant">
+                                <option v-for="option in videoVariantOptions" :key="option.value" class="bg-gray-900" :value="option.value">{{ option.label }}</option>
+                            </select>
                         </div>
                         <div>
-                            <template v-if="videoDurationOptions.length">
+                            <label class="block text-xs font-medium text-gray-400 mb-1.5 flex justify-between items-end">
+                                提示词
+                                <span v-if="videoPromptPolicy === 'optional'" class="text-[10px] text-gray-500 font-normal">可留空</span>
+                                <span v-else-if="videoPromptPolicy === 'unsupported'" class="text-[10px] text-gray-500 font-normal">该模型不需要提示词</span>
+                            </label>
+                            <textarea class="glass-input text-sm resize-none" v-model="video.prompt" rows="3" :disabled="videoPromptPolicy === 'unsupported'" :placeholder="videoPromptPolicy === 'required' ? '例如：电影感蜂鸟飞过阳光花园...' : (videoPromptPolicy === 'optional' ? '可留空，或输入补充描述...' : '该模型不需要提示词')"></textarea>
+                        </div>
+                        <div class="flex gap-4">
+                            <div v-if="videoRatioOptions.length" class="flex-1">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">比例</label>
+                                <select class="glass-input text-sm appearance-none" v-model="video.aspectRatio">
+                                    <option v-for="ratio in videoRatioOptions" :key="ratio" class="bg-gray-900" :value="ratio">{{ ratio }}</option>
+                                </select>
+                            </div>
+                            <div v-if="videoResolutionOptions.length" class="flex-1">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">分辨率</label>
+                                <select class="glass-input text-sm appearance-none" v-model="video.resolution">
+                                    <option v-for="resolution in videoResolutionOptions" :key="resolution" class="bg-gray-900" :value="resolution">{{ resolution }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="flex gap-4">
+                            <div v-if="videoDurationOptions.length" class="flex-1">
                                 <label class="block text-xs font-medium text-gray-400 mb-1.5">时长（秒）</label>
                                 <select class="glass-input text-sm appearance-none" v-model.number="video.duration">
                                     <option v-for="duration in videoDurationOptions" :key="duration" class="bg-gray-900" :value="duration">{{ duration }}</option>
                                 </select>
-                            </template>
-                            <template v-else>
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">时长（秒）</label>
-                                <input type="number" class="glass-input text-sm" v-model.number="video.duration" :min="videoDurationMin" :max="videoDurationMax">
-                            </template>
+                            </div>
+                            <div v-if="videoCountOptions.length > 1" class="flex-1">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">生成数量</label>
+                                <select class="glass-input text-sm appearance-none" v-model.number="video.count">
+                                    <option v-for="count in videoCountOptions" :key="count" class="bg-gray-900" :value="count">{{ count }}</option>
+                                </select>
+                            </div>
                         </div>
-                        <reference-images :items="referenceImages.video" :limit="currentVideoCapability.maxRefs"
+                        <div class="flex flex-wrap gap-3">
+                            <label v-if="videoSoundEnabled" class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
+                                <input type="checkbox" v-model="videoGenerateAudio" class="h-4 w-4 accent-indigo-500">
+                                <span>生成音频 / 声音</span>
+                            </label>
+                            <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
+                                <input type="checkbox" v-model="video.promptEnhance" class="h-4 w-4 accent-indigo-500">
+                                <span>提示词增强</span>
+                            </label>
+                        </div>
+                        <div v-if="videoNegativePromptEnabled">
+                            <label class="block text-xs font-medium text-gray-400 mb-1.5">反向提示词</label>
+                            <textarea class="glass-input text-sm resize-none" v-model="video.negativePrompt" rows="2" placeholder="negative_prompt，可留空"></textarea>
+                        </div>
+
+                        <reference-images v-if="videoRoleAllowed('ref')" :items="referenceImages.video" :limit="videoRoleMax('ref')"
                             @files="addReferenceFiles('video', $event)" @urls="addReferenceUrls('video', $event)"
                             @drop="onReferenceDrop($event, 'video')" @remove="removeReference('video', $event)"
                             @retry="importReference('video', $event)"></reference-images>
-                        <div v-if="currentVideoCapability.supportsStartEnd" class="flex gap-4">
-                            <div class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">首帧图片</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.startFrame" placeholder="start_frame URL">
+
+                        <div v-if="videoRoleAllowed('startFrame') || videoRoleAllowed('endFrame')" class="flex gap-4">
+                            <div v-if="videoRoleAllowed('startFrame')" class="flex-1 min-w-0">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">首帧图片（startFrame）</label>
+                                <input type="text" class="glass-input text-sm" v-model="video.startFrame" placeholder="首帧图片 URL（或下方上传）">
+                                <div class="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
+                                    <label class="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-indigo-200 hover:bg-white/10">
+                                        上传
+                                        <input type="file" class="hidden" accept="image/*" @change="onVideoFileChange('startFrameFile', $event)">
+                                    </label>
+                                    <span v-if="video.startFrameFile" class="min-w-0 truncate">{{ video.startFrameFile.name }}</span>
+                                    <button v-if="video.startFrameFile" type="button" class="text-gray-400 hover:text-white" @click="clearVideoFile('startFrameFile')">×</button>
+                                </div>
                             </div>
-                            <div class="flex-1">
-                                <label class="block text-xs font-medium text-gray-400 mb-1.5">尾帧图片</label>
-                                <input type="text" class="glass-input text-sm" v-model="video.endFrame" placeholder="end_frame URL">
+                            <div v-if="videoRoleAllowed('endFrame')" class="flex-1 min-w-0">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">尾帧图片（endFrame）</label>
+                                <input type="text" class="glass-input text-sm" v-model="video.endFrame" placeholder="尾帧图片 URL（或下方上传）">
+                                <div class="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
+                                    <label class="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-indigo-200 hover:bg-white/10">
+                                        上传
+                                        <input type="file" class="hidden" accept="image/*" @change="onVideoFileChange('endFrameFile', $event)">
+                                    </label>
+                                    <span v-if="video.endFrameFile" class="min-w-0 truncate">{{ video.endFrameFile.name }}</span>
+                                    <button v-if="video.endFrameFile" type="button" class="text-gray-400 hover:text-white" @click="clearVideoFile('endFrameFile')">×</button>
+                                </div>
                             </div>
                         </div>
-                        <div v-if="currentVideoCapability.supportsVideoReference && !currentVideoCapability.usesReferenceUrlArrays">
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5">视频参考</label>
-                            <input type="text" class="glass-input text-sm" v-model="video.videoReference" placeholder="video_reference URL">
-                        </div>
-                        <div v-if="currentVideoCapability.usesReferenceUrlArrays">
+
+                        <div v-if="videoRoleAllowed('videoRef')">
                             <label class="block text-xs font-medium text-gray-400 mb-1.5 flex justify-between items-end">
-                                参考视频地址
+                                参考视频地址（videoRef）{{ videoRefDurationHint('videoRef') }}
                                 <span class="text-[10px] text-gray-500 font-normal">（每行一个）</span>
                             </label>
                             <textarea class="glass-input text-sm resize-none" v-model="video.videoUrls" rows="2" placeholder="https://.../reference.mp4"></textarea>
-                            <p class="mt-1.5 text-[11px] font-medium text-indigo-300">当前参考视频：{{ videoUrlReferenceCount }} / {{ currentVideoCapability.maxVideoRefs }}</p>
-                        </div>
-                        <div v-if="currentVideoCapability.supportsAudioReference">
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5 flex justify-between items-end">
-                                参考音频地址
-                                <span class="text-[10px] text-gray-500 font-normal">（每行一个）</span>
-                            </label>
-                            <textarea class="glass-input text-sm resize-none" v-model="video.audioUrls" rows="2" placeholder="https://.../reference.mp3"></textarea>
                             <div class="mt-1.5 flex items-center justify-between gap-3 text-[11px] font-medium text-indigo-300">
-                                <span>当前参考音频：{{ audioUrlReferenceCount }} / {{ currentVideoCapability.maxAudioRefs }}</span>
-                                <span>素材合计：{{ totalVideoMediaReferenceCount }} / {{ currentVideoCapability.maxTotalRefs }}</span>
+                                <span>当前参考视频：{{ videoUrlReferenceCount }} / {{ videoRoleMax('videoRef') }}</span>
                             </div>
-                        </div>
-                        <label v-if="currentVideoCapability.usesReferenceUrlArrays && video.model !== 'sd2.5-cc'" class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
-                            <input type="checkbox" v-model="video.generateAudio" class="h-4 w-4 accent-indigo-500">
-                            <span>生成音频</span>
-                        </label>
-                        <div v-if="currentVideoCapability.usesReferenceUrlArrays">
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5">本地参考视频</label>
-                            <label class="compact-upload group block cursor-pointer rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-3 text-center transition hover:border-indigo-400/70 hover:bg-indigo-500/10">
+                            <label class="mt-1.5 compact-upload group block cursor-pointer rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-2.5 text-center transition hover:border-indigo-400/70 hover:bg-indigo-500/10">
                                 <input type="file" class="hidden" multiple accept="video/*" @change="onVideoReferenceFilesChange">
-                                <div class="flex flex-col items-center gap-2">
-                                    <svg class="w-5 h-5 text-indigo-400 transition group-hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                                    <span class="text-xs text-gray-300">选择视频文件</span>
-                                    <span class="text-[11px] text-indigo-300" v-if="videoReferenceFiles.length">已选择 {{ videoReferenceFiles.length }} 个文件</span>
-                                </div>
+                                <span class="text-xs text-gray-300">选择本地参考视频文件</span>
+                                <span class="ml-2 text-[11px] text-indigo-300" v-if="videoReferenceFiles.length">已选择 {{ videoReferenceFiles.length }} 个文件</span>
                             </label>
                             <div v-if="videoReferenceFiles.length" class="mt-1.5 space-y-1">
                                 <div v-for="(file, index) in videoReferenceFiles" :key="`${file.name}-${index}`" class="flex items-center justify-between gap-2 text-[11px] text-gray-400">
@@ -331,21 +354,39 @@
                                 </div>
                             </div>
                         </div>
-                        <div v-if="currentVideoCapability.supportsAudioReference">
-                            <label class="block text-xs font-medium text-gray-400 mb-1.5">本地参考音频</label>
-                            <label class="compact-upload group block cursor-pointer rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-3 text-center transition hover:border-indigo-400/70 hover:bg-indigo-500/10">
+
+                        <div v-if="videoRoleAllowed('audioRef')">
+                            <label class="block text-xs font-medium text-gray-400 mb-1.5 flex justify-between items-end">
+                                参考音频地址（audioRef）{{ videoRefDurationHint('audioRef') }}
+                                <span class="text-[10px] text-gray-500 font-normal">（每行一个）</span>
+                            </label>
+                            <textarea class="glass-input text-sm resize-none" v-model="video.audioUrls" rows="2" placeholder="https://.../reference.mp3"></textarea>
+                            <div class="mt-1.5 flex items-center justify-between gap-3 text-[11px] font-medium text-indigo-300">
+                                <span>当前参考音频：{{ audioUrlReferenceCount }} / {{ videoRoleMax('audioRef') }}</span>
+                            </div>
+                            <label class="mt-1.5 compact-upload group block cursor-pointer rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-2.5 text-center transition hover:border-indigo-400/70 hover:bg-indigo-500/10">
                                 <input type="file" class="hidden" multiple accept="audio/*" @change="onAudioReferenceFilesChange">
-                                <div class="flex flex-col items-center gap-2">
-                                    <svg class="w-5 h-5 text-indigo-400 transition group-hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 18V5l12-2v13M9 9l12-2M6 21a3 3 0 100-6 3 3 0 000 6zm12-2a3 3 0 100-6 3 3 0 000 6z"></path></svg>
-                                    <span class="text-xs text-gray-300">选择音频文件</span>
-                                    <span class="text-[11px] text-indigo-300" v-if="audioReferenceFiles.length">已选择 {{ audioReferenceFiles.length }} 个文件</span>
-                                </div>
+                                <span class="text-xs text-gray-300">选择本地参考音频文件</span>
+                                <span class="ml-2 text-[11px] text-indigo-300" v-if="audioReferenceFiles.length">已选择 {{ audioReferenceFiles.length }} 个文件</span>
                             </label>
                             <div v-if="audioReferenceFiles.length" class="mt-1.5 space-y-1">
                                 <div v-for="(file, index) in audioReferenceFiles" :key="`${file.name}-${index}`" class="flex items-center justify-between gap-2 text-[11px] text-gray-400">
                                     <span class="min-w-0 truncate">{{ file.name }}</span>
                                     <button type="button" @click="removeAudioReferenceFile(index)" class="h-6 w-6 shrink-0 text-base text-gray-500 transition hover:text-white" title="移除音频">×</button>
                                 </div>
+                            </div>
+                        </div>
+
+                        <div v-if="videoRoleAllowed('sourceVideo')">
+                            <label class="block text-xs font-medium text-gray-400 mb-1.5">源视频（sourceVideo）{{ videoRefDurationHint('sourceVideo') }}</label>
+                            <input type="text" class="glass-input text-sm" v-model="video.sourceVideo" placeholder="源视频 URL（或下方上传）">
+                            <div class="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
+                                <label class="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-indigo-200 hover:bg-white/10">
+                                    上传视频
+                                    <input type="file" class="hidden" accept="video/*" @change="onVideoFileChange('sourceVideoFile', $event)">
+                                </label>
+                                <span v-if="video.sourceVideoFile" class="min-w-0 truncate">{{ video.sourceVideoFile.name }}</span>
+                                <button v-if="video.sourceVideoFile" type="button" class="text-gray-400 hover:text-white" @click="clearVideoFile('sourceVideoFile')">×</button>
                             </div>
                         </div>
                     </div>

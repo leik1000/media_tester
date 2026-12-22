@@ -7,14 +7,23 @@ Local web-based test tool for:
 - OpenAI Images API compatible generation/editing with `gpt-image-2`,
   GPT Image 2.5 and 2.6 Flare/Sunburst (including `-max` aliases), and `seedream-5-pro`
 
-Video models currently exposed in the UI include `kling-video-3.0`,
-`kling-video-o3-omni`, `sora2`, `sora-v3-pro`, `sora-v3-fast`, `veo31-fast`,
-and `gemini-omni-flash`.
+Video models are aligned with `fish2api` (`/v1/videos` async task contract: `POST /v1/videos` + `GET /v1/videos/{task_id}`)
+and cover all 25 Fish video models: `kling-4-5`, `kling-4-0`, `kling-o3-pro`, `kling-3-pro`, `kling-2-6-pro`,
+`grok-imagine-video`, `minimax-h3`, `minimax-h3-max`, `minimax-h3-max-turbo`, `minimax-sol-h3`, `minimax-h3-max-recast`,
+`seedance-2.5`, `seedance-2.0`, `seedance-2.0-fast`, `seedance-2.0-mini`, `seedance-1-5-pro`, `wan-3-0`, `wan-3-0-prime`,
+`happy-wan`, `happy-wan-prime`, `wand-vega-1-5-pro`, `wand-vega-1-0-pro`, `gemini-omni-flash-1.2`,
+`gemini-omni-flash-1.2-upscale`, `heygen-video-1`.
 
-`gemini-omni-flash` supports `16:9` / `9:16`, durations `4` / `6` / `8` /
-`10` seconds, up to 5 reference images, and 1 reference video. The UI does not
-show or send a resolution parameter for this model; the service handles its
-output resolution internally.
+The video panel renders parameters dynamically from a static capability table (`VIDEO_MODEL_CAPS` in `web/app.js`):
+
+- generation mode / variant (`variant`): auto (chosen from the provided references) or any explicit variant of the current model
+  (t2v, i2v with start/end frames, reference, reference_video, reference_video_start, edit, upscale, keyframes_audio, …)
+- ratio, resolution, duration, count — filtered to the official options of the selected model/variant (hidden when the variant does not take the parameter)
+- prompt (optional for `kling-3-pro` and `minimax-h3-max-recast`, not used by `gemini-omni-flash-1.2-upscale`), prompt enhancement,
+  negative prompt (`kling-2-6-pro` / `kling-3-pro`) and audio toggle where supported
+- reference slots per role: start frame / end frame (URL or local image upload), reference images (URL / local upload / gallery),
+  reference video URLs + local video uploads, reference audio URLs + local audio uploads, and source video (edit / upscale / recast)
+- every uploaded or external reference is stored in this app's R2 first and then passed to fish2api as a public URL
 
 `gemini-nano-banana-2.1` uses the Gemini `generateContent` endpoint. It supports
 `1K`, `2K` (default), and `4K`; 14 aspect ratios (including `8:1` and `1:8`) plus

@@ -10,83 +10,3240 @@ window.fetch = async (...args) => {
     return res;
 };
 
+// 静态视频模型能力表（与 fish2api 的 core/fish_video_specs.py 全部 25 个可用视频模型对齐）
 const VIDEO_MODEL_CAPS = {
-    'sd2.5-cc': {
-        ratios: ['16:9', '21:9', '4:3', '1:1', '3:4', '9:16'],
-        resolutions: ['480p', '720p', '1080p', '4K'],
-        durationRange: [5, 30],
-        maxRefs: 30, maxVideoRefs: 10, maxAudioRefs: 10, maxTotalRefs: 50,
-        supportsVideoReference: true, supportsAudioReference: true,
-        usesReferenceUrlArrays: true, referenceAudioStandalone: true,
+    "kling-4-5": {
+        "description": "Up to 45 s videos from text or start and end frames, in 1080p.",
+        "promptPolicy": "required",
+        "promptMaxChars": 22000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+        ],
+        "resolutions": [
+            "480p",
+            "1080p"
+        ],
+        "durations": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "1080p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 2,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 2,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
     },
-    'kling-video-3.0': {
-        ratios: ['1:1', '16:9', '9:16'],
-        resolutions: ['720p', '1080p'],
-        durationRange: [3, 15],
-        maxRefs: 1,
-        supportsStartEnd: false,
-        supportsVideoReference: false,
+    "kling-4-0": {
+        "description": "Steadier big motion and camera moves, up to 30 s with auto multi-shot, in 4K.",
+        "promptPolicy": "required",
+        "promptMaxChars": 11000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "21:9"
+        ],
+        "resolutions": [
+            "720p",
+            "1080p",
+            "2k",
+            "4k"
+        ],
+        "durations": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 0,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": 15,
+        "variants": [
+            {
+                "key": "edit",
+                "required": [
+                    "sourceVideo"
+                ],
+                "roles": [
+                    "sourceVideo",
+                    "ref"
+                ],
+                "maxRefs": 11,
+                "roleLimits": {
+                    "sourceVideo": 1,
+                    "ref": 10
+                },
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "reference_video_start",
+                "required": [
+                    "videoRef",
+                    "startFrame"
+                ],
+                "roles": [
+                    "videoRef",
+                    "startFrame",
+                    "ref"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "startFrame": 1,
+                    "ref": 9
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "ref"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "ref": 10
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "startFrame"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "ref": 10,
+                    "startFrame": 1
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 2,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 3.0,
+                "maxSec": 30.0,
+                "maxTotalSec": 30.0
+            },
+            "sourceVideo": {
+                "minSec": 3.0,
+                "maxSec": 30.0,
+                "maxTotalSec": null
+            }
+        }
     },
-    'kling-video-o3-omni': {
-        ratios: ['1:1', '16:9', '9:16'],
-        resolutions: ['720p', '1080p'],
-        durationRange: [3, 15],
-        maxRefs: 7,
-        supportsStartEnd: true,
-        supportsVideoReference: true,
+    "kling-o3-pro": {
+        "description": "Up to 7 reference images keep characters and scenes consistent for unlimited creative possibilities.",
+        "promptPolicy": "required",
+        "promptMaxChars": 2500,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+        ],
+        "resolutions": [],
+        "durations": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "",
+            "duration": 3,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 7,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 7,
+        "variants": [
+            {
+                "key": "reference_start",
+                "required": [
+                    "ref",
+                    "startFrame"
+                ],
+                "roles": [
+                    "ref",
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 7,
+                "roleLimits": {
+                    "ref": 7
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref"
+                ],
+                "maxRefs": 7,
+                "roleLimits": {
+                    "ref": 7
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 2,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
     },
-    'sora2': {
-        ratios: ['16:9', '9:16'],
-        resolutions: ['720p'],
-        durations: [4, 8, 12],
-        maxRefs: 1,
-        supportsStartEnd: false,
-        supportsVideoReference: false,
+    "kling-3-pro": {
+        "description": "Higher-end motion and camera control for premium short clips.",
+        "promptPolicy": "optional",
+        "promptMaxChars": 2500,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": true,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+        ],
+        "resolutions": [],
+        "durations": [
+            5,
+            10
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 0,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
     },
-    'gemini-omni-flash': {
-        ratios: ['16:9', '9:16'],
-        resolutions: [],
-        durations: [4, 6, 8, 10],
-        maxRefs: 5,
-        supportsStartEnd: false,
-        supportsVideoReference: true,
-        videoReferenceField: 'reference_video',
-        exposesResolution: false,
+    "kling-2-6-pro": {
+        "description": "Reliable cinematic clips from text or a start frame.",
+        "promptPolicy": "required",
+        "promptMaxChars": 2500,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": true,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+        ],
+        "resolutions": [],
+        "durations": [
+            5,
+            10
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 0,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
     },
-    'sora-v3-pro': {
-        ratios: ['21:9', '1:1', '4:3', '3:4', '16:9', '9:16'],
-        resolutions: ['720p'],
-        durationRange: [4, 15],
-        maxRefs: 9,
-        maxVideoRefs: 3,
-        maxAudioRefs: 3,
-        maxTotalRefs: 12,
-        supportsStartEnd: false,
-        supportsVideoReference: true,
-        supportsAudioReference: true,
-        usesReferenceUrlArrays: true,
+    "minimax-h3-max": {
+        "description": "Prompt-faithful Max with mixed image, video and audio references; reference mode supports up to 768P.",
+        "promptPolicy": "required",
+        "promptMaxChars": 50000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+        ],
+        "resolutions": [
+            "480P",
+            "768P",
+            "1080P"
+        ],
+        "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "768P",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 12,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 12,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {
+                    "resolution": [
+                        "480P",
+                        "768P"
+                    ]
+                }
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 6,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {
+                    "resolution": [
+                        "480P",
+                        "768P"
+                    ]
+                }
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
     },
-    'sora-v3-fast': {
-        ratios: ['21:9', '1:1', '4:3', '3:4', '16:9', '9:16'],
-        resolutions: ['720p'],
-        durationRange: [4, 15],
-        maxRefs: 9,
-        maxVideoRefs: 3,
-        maxAudioRefs: 3,
-        maxTotalRefs: 12,
-        supportsStartEnd: false,
-        supportsVideoReference: true,
-        supportsAudioReference: true,
-        usesReferenceUrlArrays: true,
+    "minimax-h3-max-turbo": {
+        "description": "Faster text-to-video and start/end-frame generation at half the Max price for the same settings. No mixed references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 50000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+        ],
+        "resolutions": [
+            "480P",
+            "768P",
+            "1080P"
+        ],
+        "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "768P",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
     },
-    'veo31-fast': {
-        ratios: ['16:9', '9:16'],
-        resolutions: ['720p', '1080p'],
-        durations: [4, 6, 8],
-        maxRefs: 1,
-        supportsStartEnd: false,
-        supportsVideoReference: false,
+    "minimax-h3": {
+        "description": "Mixed image, video and audio references keep characters and voices consistent.",
+        "promptPolicy": "required",
+        "promptMaxChars": 7000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+        ],
+        "resolutions": [
+            "768P",
+            "2K"
+        ],
+        "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "768P",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 12,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 12,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": null,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
     },
+    "minimax-sol-h3": {
+        "description": "The fast H3: quick, low-cost clips for trying ideas.",
+        "promptPolicy": "required",
+        "promptMaxChars": 12000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+        ],
+        "resolutions": [
+            "480P",
+            "720P",
+            "1080P"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720P",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 12,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 12,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 6,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "keyframes_audio",
+                "required": [
+                    "startFrame",
+                    "endFrame",
+                    "audioRef"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "audioRef"
+                ],
+                "maxRefs": 3,
+                "roleLimits": {
+                    "startFrame": 1,
+                    "endFrame": 1,
+                    "audioRef": 1
+                },
+                "paramOptions": {
+                    "ratio": [],
+                    "resolution": [
+                        "720P",
+                        "1080P"
+                    ],
+                    "duration": []
+                }
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": 1,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
+    },
+    "minimax-h3-max-recast": {
+        "description": "Replace the people in a video with 1–4 photos. Keeps the motion, camera and sound.",
+        "promptPolicy": "optional",
+        "promptMaxChars": 2000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [],
+        "resolutions": [
+            "768P",
+            "1080P"
+        ],
+        "durations": [],
+        "counts": [
+            1,
+            2,
+            3,
+            4
+        ],
+        "defaults": {
+            "ratio": "",
+            "resolution": "768P",
+            "duration": null,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 0,
+            "endFrame": 0,
+            "ref": 4,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": 5,
+        "variants": [
+            {
+                "key": "edit",
+                "required": [
+                    "sourceVideo",
+                    "ref"
+                ],
+                "roles": [
+                    "sourceVideo",
+                    "ref"
+                ],
+                "maxRefs": 5,
+                "roleLimits": {
+                    "sourceVideo": 1,
+                    "ref": 4
+                },
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "sourceVideo": {
+                "minSec": 5.0,
+                "maxSec": 30.0,
+                "maxTotalSec": null
+            }
+        }
+    },
+    "seedance-2.5": {
+        "description": "Latest Seedance generation with mixed media references, native audio and clips up to 30s.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 4,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 30,
+            "videoRef": 10,
+            "audioRef": 10,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 50,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 50,
+                "roleLimits": {
+                    "ref": 30,
+                    "videoRef": 10,
+                    "audioRef": 10
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": null,
+                "roleLimits": {
+                    "videoRef": 10,
+                    "audioRef": 10
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": [
+                        "adaptive"
+                    ]
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 1.8,
+                "maxSec": 30.2,
+                "maxTotalSec": 30.2
+            },
+            "audioRef": {
+                "minSec": 1.8,
+                "maxSec": 30.2,
+                "maxTotalSec": 30.2
+            }
+        }
+    },
+    "seedance-2.0": {
+        "description": "Flexible ByteDance video with start/end frames and media references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 4,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 15,
+        "variants": [
+            {
+                "key": "i2v_start_end_ref",
+                "required": [
+                    "startFrame",
+                    "endFrame",
+                    "ref"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 7,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_start_ref",
+                "required": [
+                    "startFrame",
+                    "ref"
+                ],
+                "roles": [
+                    "startFrame",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 8,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_start_end",
+                "required": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_ref",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v_video_ref",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": null,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
+    },
+    "seedance-2.0-fast": {
+        "description": "Faster Seedance 2.0 runs for quick drafts at 480p/720p.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 4,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
+    },
+    "seedance-2.0-mini": {
+        "description": "Smallest, most affordable Seedance 2.0 tier at 480p/720p.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 4,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 15,
+        "variants": [
+            {
+                "key": "i2v_start_end_ref",
+                "required": [
+                    "startFrame",
+                    "endFrame",
+                    "ref"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 7,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_start_ref",
+                "required": [
+                    "startFrame",
+                    "ref"
+                ],
+                "roles": [
+                    "startFrame",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 8,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_start_end",
+                "required": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v_ref",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v_video_ref",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": null,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.2,
+                "maxTotalSec": 15.2
+            }
+        }
+    },
+    "seedance-1-5-pro": {
+        "description": "Fast, budget-friendly ByteDance video at 480p/720p.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 4,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
+    },
+    "wan-3-0": {
+        "description": "Generate 2–30 second videos from text, frames, or media references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 5000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 5,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 16,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_audio",
+                "required": [
+                    "audioRef"
+                ],
+                "roles": [
+                    "audioRef"
+                ],
+                "maxRefs": 5,
+                "roleLimits": {
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            },
+            "audioRef": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            }
+        }
+    },
+    "wan-3-0-prime": {
+        "description": "Higher-fidelity WAN 3.0 for 2–30 second videos from text, frames, or media references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 5000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 5,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 16,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_audio",
+                "required": [
+                    "audioRef"
+                ],
+                "roles": [
+                    "audioRef"
+                ],
+                "maxRefs": 5,
+                "roleLimits": {
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            },
+            "audioRef": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            }
+        }
+    },
+    "happy-wan": {
+        "description": "Generate or edit 2–45 second videos from text, frames, or media references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 5,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": 16,
+        "variants": [
+            {
+                "key": "edit",
+                "required": [
+                    "sourceVideo"
+                ],
+                "roles": [
+                    "sourceVideo",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "sourceVideo": 1,
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {
+                    "ratio": [],
+                    "duration": []
+                }
+            },
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_audio",
+                "required": [
+                    "audioRef"
+                ],
+                "roles": [
+                    "audioRef"
+                ],
+                "maxRefs": 5,
+                "roleLimits": {
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": 45.0
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": 45.0
+            },
+            "sourceVideo": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": null
+            }
+        }
+    },
+    "happy-wan-prime": {
+        "description": "Higher-fidelity HappyWan: generate or edit 2–45 second videos with richer detail.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 5,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": 16,
+        "variants": [
+            {
+                "key": "edit",
+                "required": [
+                    "sourceVideo"
+                ],
+                "roles": [
+                    "sourceVideo",
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "sourceVideo": 1,
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {
+                    "ratio": [],
+                    "duration": []
+                }
+            },
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_audio",
+                "required": [
+                    "audioRef"
+                ],
+                "roles": [
+                    "audioRef"
+                ],
+                "maxRefs": 5,
+                "roleLimits": {
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": 45.0
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": 45.0
+            },
+            "sourceVideo": {
+                "minSec": 2.0,
+                "maxSec": 45.0,
+                "maxTotalSec": null
+            }
+        }
+    },
+    "wand-vega-1-5-pro": {
+        "description": "Cinematic 4–30 second videos from text, frames, or image, video and audio references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 10000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 10,
+            "videoRef": 5,
+            "audioRef": 5,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 16,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 16,
+                "roleLimits": {
+                    "ref": 10,
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "videoRef": 5,
+                    "audioRef": 5
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 2,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 30.0,
+                "maxTotalSec": null
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 30.0,
+                "maxTotalSec": 30.0
+            }
+        }
+    },
+    "wand-vega-1-0-pro": {
+        "description": "4–15 second videos from text, frames, or image, video and audio references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 10000,
+        "soundFlag": true,
+        "defaultGenerateAudio": true,
+        "negativePrompt": false,
+        "ratios": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4",
+            "adaptive"
+        ],
+        "resolutions": [
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 1,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 15,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 15,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 6,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame",
+                    "endFrame"
+                ],
+                "maxRefs": 2,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "videoRef": {
+                "minSec": 2.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            },
+            "audioRef": {
+                "minSec": 2.0,
+                "maxSec": 15.0,
+                "maxTotalSec": 15.0
+            }
+        }
+    },
+    "gemini-omni-flash-1.2": {
+        "description": "Generate 3–15 second videos up to 4K, or edit a video up to 15 s.",
+        "promptPolicy": "required",
+        "promptMaxChars": 20000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16"
+        ],
+        "resolutions": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+        ],
+        "durations": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 8,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 0,
+            "ref": 10,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": 10,
+        "variants": [
+            {
+                "key": "edit",
+                "required": [
+                    "sourceVideo"
+                ],
+                "roles": [
+                    "sourceVideo"
+                ],
+                "maxRefs": 1,
+                "roleLimits": {
+                    "sourceVideo": 1
+                },
+                "paramOptions": {
+                    "ratio": [],
+                    "duration": []
+                }
+            },
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref"
+                ],
+                "maxRefs": 10,
+                "roleLimits": {
+                    "ref": 10
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "sourceVideo": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": null
+            }
+        }
+    },
+    "gemini-omni-flash-1.2-upscale": {
+        "description": "Upscale a video up to 15 s to 720p, 1080p or 4K.",
+        "promptPolicy": "unsupported",
+        "promptMaxChars": 4000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [],
+        "resolutions": [
+            "720p",
+            "1080p",
+            "4k"
+        ],
+        "durations": [],
+        "counts": [],
+        "defaults": {
+            "ratio": "",
+            "resolution": "1080p",
+            "duration": null,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 0,
+            "endFrame": 0,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 1,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "upscale",
+                "required": [
+                    "sourceVideo"
+                ],
+                "roles": [
+                    "sourceVideo"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {
+            "sourceVideo": {
+                "minSec": 0.0,
+                "maxSec": 15.0,
+                "maxTotalSec": null
+            }
+        }
+    },
+    "heygen-video-1": {
+        "description": "Create 5–15 second videos with sound from text, a first frame, or mixed image, video and audio references.",
+        "promptPolicy": "required",
+        "promptMaxChars": 16000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9",
+            "adaptive"
+        ],
+        "resolutions": [
+            "480p",
+            "768p",
+            "1080p",
+            "2k"
+        ],
+        "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "480p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 0,
+            "ref": 9,
+            "videoRef": 3,
+            "audioRef": 3,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": 12,
+        "variants": [
+            {
+                "key": "reference",
+                "required": [
+                    "ref"
+                ],
+                "roles": [
+                    "ref",
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 12,
+                "roleLimits": {
+                    "ref": 9,
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "reference_video",
+                "required": [
+                    "videoRef"
+                ],
+                "roles": [
+                    "videoRef",
+                    "audioRef"
+                ],
+                "maxRefs": 6,
+                "roleLimits": {
+                    "videoRef": 3,
+                    "audioRef": 3
+                },
+                "paramOptions": {}
+            },
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": 1,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": []
+                }
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {
+                    "ratio": [
+                        "16:9",
+                        "9:16",
+                        "1:1",
+                        "4:3",
+                        "3:4",
+                        "21:9"
+                    ]
+                }
+            }
+        ],
+        "refDurationLimits": {}
+    },
+    "grok-imagine-video": {
+        "description": "Grok Imagine clips with native audio from text or a start frame.",
+        "promptPolicy": "required",
+        "promptMaxChars": 4000,
+        "soundFlag": false,
+        "defaultGenerateAudio": false,
+        "negativePrompt": false,
+        "ratios": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+        ],
+        "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+        ],
+        "durations": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ],
+        "counts": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+        ],
+        "defaults": {
+            "ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5,
+            "count": 1
+        },
+        "roleMax": {
+            "startFrame": 1,
+            "endFrame": 0,
+            "ref": 0,
+            "videoRef": 0,
+            "audioRef": 0,
+            "sourceVideo": 0,
+            "sourceAudio": 0
+        },
+        "maxRefs": null,
+        "variants": [
+            {
+                "key": "i2v",
+                "required": [
+                    "startFrame"
+                ],
+                "roles": [
+                    "startFrame"
+                ],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            },
+            {
+                "key": "t2v",
+                "required": [],
+                "roles": [],
+                "maxRefs": null,
+                "roleLimits": {},
+                "paramOptions": {}
+            }
+        ],
+        "refDurationLimits": {}
+    }
 };
 
 const IMAGE_SIZE_OPTIONS = ['1K', '2K', '4K'];
@@ -238,18 +3395,26 @@ const app = createApp({
         });
 
         const video = reactive({
-            model: 'sora2',
+            model: 'kling-4-5',
+            variant: '',
             prompt: '电影感蜂鸟飞过阳光花园',
             aspectRatio: '16:9',
-            resolution: '720p',
-            duration: 4,
+            resolution: '1080p',
+            duration: 5,
+            count: 1,
             startFrame: '',
             endFrame: '',
+            startFrameFile: null,
+            endFrameFile: null,
+            sourceVideo: '',
+            sourceVideoFile: null,
             videoReference: '',
             imageUrls: '',
             videoUrls: '',
             audioUrls: '',
-            generateAudio: true,
+            generateAudio: null,
+            promptEnhance: false,
+            negativePrompt: '',
         });
 
         const imageModelOptions = Object.keys(IMAGE_MODEL_CAPS);
@@ -259,12 +3424,70 @@ const app = createApp({
         const imageSizeOptions = computed(() => currentImageCapability.value.sizes || IMAGE_SIZE_OPTIONS);
         const imageSupportsQuality = computed(() => currentImageCapability.value.supportsQuality === true);
         const imageQualityOptions = computed(() => currentImageCapability.value.qualities || IMAGE_QUALITY_OPTIONS);
-        const currentVideoCapability = computed(() => VIDEO_MODEL_CAPS[video.model] || VIDEO_MODEL_CAPS.sora2);
-        const videoSupportsResolution = computed(() => currentVideoCapability.value.exposesResolution !== false);
-        const videoDurationOptions = computed(() => currentVideoCapability.value.durations || []);
-        const videoDurationRange = computed(() => currentVideoCapability.value.durationRange || null);
-        const videoDurationMin = computed(() => videoDurationRange.value ? videoDurationRange.value[0] : null);
-        const videoDurationMax = computed(() => videoDurationRange.value ? videoDurationRange.value[1] : null);
+        const DEFAULT_VIDEO_MODEL = Object.keys(VIDEO_MODEL_CAPS)[0];
+        const currentVideoCapability = computed(() => VIDEO_MODEL_CAPS[video.model] || VIDEO_MODEL_CAPS[DEFAULT_VIDEO_MODEL]);
+        const currentVideoVariant = computed(() => {
+            const cap = currentVideoCapability.value;
+            return cap.variants.find(item => item.key === video.variant) || null;
+        });
+        const videoVariantOptions = computed(() => [
+            { value: '', label: '自动（按已填素材）' },
+            ...currentVideoCapability.value.variants.map(item => ({ value: item.key, label: item.key })),
+        ]);
+        const videoOptionList = (name) => {
+            const cap = currentVideoCapability.value;
+            const base = { ratio: cap.ratios, resolution: cap.resolutions, duration: cap.durations, count: cap.counts }[name] || [];
+            const variant = currentVideoVariant.value;
+            if (variant && Object.prototype.hasOwnProperty.call(variant.paramOptions || {}, name)) {
+                const allowed = new Set(variant.paramOptions[name] || []);
+                return base.filter(item => allowed.has(item));
+            }
+            return base;
+        };
+        const videoRatioOptions = computed(() => videoOptionList('ratio'));
+        const videoResolutionOptions = computed(() => videoOptionList('resolution'));
+        const videoDurationOptions = computed(() => videoOptionList('duration'));
+        const videoCountOptions = computed(() => videoOptionList('count'));
+        const videoSoundEnabled = computed(() => currentVideoCapability.value.soundFlag === true);
+        const videoNegativePromptEnabled = computed(() => currentVideoCapability.value.negativePrompt === true);
+        const videoPromptPolicy = computed(() => currentVideoCapability.value.promptPolicy || 'required');
+        const videoGenerateAudio = computed({
+            get: () => video.generateAudio === null || video.generateAudio === undefined
+                ? Boolean(currentVideoCapability.value.defaultGenerateAudio)
+                : Boolean(video.generateAudio),
+            set: (value) => { video.generateAudio = Boolean(value); },
+        });
+        const VIDEO_SINGLE_ROLES = ['startFrame', 'endFrame', 'sourceVideo', 'sourceAudio'];
+        const videoRoleAllowed = (role) => {
+            const cap = currentVideoCapability.value;
+            const variant = currentVideoVariant.value;
+            if (variant) return (variant.roles || []).includes(role);
+            return Number((cap.roleMax || {})[role] || 0) > 0;
+        };
+        const videoRoleMax = (role) => {
+            const cap = currentVideoCapability.value;
+            const variant = currentVideoVariant.value;
+            if (variant) {
+                if (!(variant.roles || []).includes(role)) return 0;
+                if (VIDEO_SINGLE_ROLES.includes(role)) return 1;
+                const limit = (variant.roleLimits || {})[role];
+                const maxRefs = variant.maxRefs;
+                if (limit !== undefined && limit !== null && maxRefs !== undefined && maxRefs !== null) return Math.min(limit, maxRefs);
+                if (limit !== undefined && limit !== null) return limit;
+                if (maxRefs !== undefined && maxRefs !== null) return maxRefs;
+                return 1;
+            }
+            return Number((cap.roleMax || {})[role] || 0);
+        };
+        const videoRefDurationHint = (role) => {
+            const lim = (currentVideoCapability.value.refDurationLimits || {})[role];
+            if (!lim) return '';
+            const parts = [];
+            if (lim.minSec !== null && lim.minSec !== undefined) parts.push(`最短 ${lim.minSec}s`);
+            if (lim.maxSec !== null && lim.maxSec !== undefined) parts.push(`最长 ${lim.maxSec}s`);
+            if (lim.maxTotalSec !== null && lim.maxTotalSec !== undefined) parts.push(`合计不超过 ${lim.maxTotalSec}s`);
+            return parts.length ? `（${parts.join('，')}）` : '';
+        };
 
         const defaultImageSize = (sizes) => sizes.includes('2K') ? '2K' : sizes[0];
 
@@ -280,38 +3503,36 @@ const app = createApp({
         };
 
         const normalizeVideoSettings = () => {
-            if (!VIDEO_MODEL_CAPS[video.model]) video.model = 'sora2';
+            if (!VIDEO_MODEL_CAPS[video.model]) video.model = DEFAULT_VIDEO_MODEL;
             const cap = currentVideoCapability.value;
-            if (!cap.ratios.includes(video.aspectRatio)) video.aspectRatio = cap.ratios[0];
-            const resolutions = cap.resolutions || [];
-            if (videoSupportsResolution.value && resolutions.length && !resolutions.includes(video.resolution)) {
-                video.resolution = resolutions[0];
-            } else if (!videoSupportsResolution.value) {
-                video.resolution = '';
+            if (video.variant && !cap.variants.some(item => item.key === video.variant)) video.variant = '';
+            const ratios = videoRatioOptions.value;
+            if (ratios.length && !ratios.includes(video.aspectRatio)) {
+                video.aspectRatio = ratios.includes(cap.defaults.ratio) ? cap.defaults.ratio : ratios[0];
             }
-            if (cap.durations) {
+            const resolutions = videoResolutionOptions.value;
+            if (resolutions.length && !resolutions.includes(video.resolution)) {
+                video.resolution = resolutions.includes(cap.defaults.resolution) ? cap.defaults.resolution : resolutions[0];
+            }
+            const durations = videoDurationOptions.value;
+            if (durations.length) {
                 const value = Number(video.duration);
-                if (!cap.durations.includes(value)) video.duration = cap.durations[0];
-            } else if (cap.durationRange) {
-                const [min, max] = cap.durationRange;
-                const value = Number(video.duration) || min;
-                video.duration = Math.min(max, Math.max(min, value));
+                if (!durations.includes(value)) {
+                    video.duration = durations.includes(cap.defaults.duration) ? cap.defaults.duration : durations[0];
+                }
             }
-            if (!cap.supportsStartEnd) {
-                video.startFrame = '';
-                video.endFrame = '';
+            const counts = videoCountOptions.value;
+            if (counts.length) {
+                const value = Number(video.count) || 1;
+                if (!counts.includes(value)) video.count = counts.includes(cap.defaults.count) ? cap.defaults.count : counts[0];
             }
-            if (!cap.supportsVideoReference) {
-                video.videoReference = '';
-            }
-            if (cap.usesReferenceUrlArrays) {
-                video.videoReference = '';
-            } else {
-                video.videoUrls = '';
-                video.audioUrls = '';
-                videoReferenceFiles.value = [];
-                audioReferenceFiles.value = [];
-            }
+            if (!videoNegativePromptEnabled.value) video.negativePrompt = '';
+            if (!videoRoleAllowed('startFrame')) { video.startFrame = ''; video.startFrameFile = null; }
+            if (!videoRoleAllowed('endFrame')) { video.endFrame = ''; video.endFrameFile = null; }
+            if (!videoRoleAllowed('sourceVideo')) { video.sourceVideo = ''; video.sourceVideoFile = null; }
+            if (!videoRoleAllowed('videoRef')) { video.videoUrls = ''; videoReferenceFiles.value = []; }
+            if (!videoRoleAllowed('audioRef')) { video.audioUrls = ''; audioReferenceFiles.value = []; }
+            if (!videoRoleAllowed('ref')) { referenceImages.video = []; syncReferenceUrls('video'); }
         };
 
         onMounted(async () => {
@@ -535,6 +3756,7 @@ const app = createApp({
         }, { deep: true });
 
         watch(() => video.model, normalizeVideoSettings);
+        watch(() => video.variant, normalizeVideoSettings);
         watch(() => image.model, normalizeImageSettings);
 
         const scrollLogs = () => {
@@ -590,7 +3812,9 @@ const app = createApp({
             formData.append('api_key', apiKey || '');
             formData.append('model', source.model);
             formData.append('prompt', source.prompt);
-            formData.append('aspect_ratio', source.aspectRatio);
+            if (options.includeAspectRatio !== false) {
+                formData.append('aspect_ratio', source.aspectRatio);
+            }
             if (options.includeReferences !== false) {
                 source.imageUrls.split('\n').map(s => s.trim()).filter(Boolean).forEach(url => {
                     formData.append('image_url', url);
@@ -598,12 +3822,24 @@ const app = createApp({
             }
         };
 
+        const onVideoFileChange = (field, event) => {
+            const file = (event.target.files || [])[0] || null;
+            video[field] = file;
+            event.target.value = '';
+        };
+
+        const clearVideoFile = (field) => {
+            video[field] = null;
+        };
+
         const onVideoReferenceFilesChange = (event) => {
             videoReferenceFiles.value = Array.from(event.target.files || []);
+            event.target.value = '';
         };
 
         const onAudioReferenceFilesChange = (event) => {
             audioReferenceFiles.value = Array.from(event.target.files || []);
+            event.target.value = '';
         };
 
         const removeVideoReferenceFile = (index) => {
@@ -945,10 +4181,14 @@ const app = createApp({
         const runVideoTask = async () => {
             normalizeVideoSettings();
             const cap = currentVideoCapability.value;
-            const usingStartEnd = cap.supportsStartEnd && (String(video.startFrame || '').trim() || String(video.endFrame || '').trim());
-            const metaParts = [`${video.duration}s`, video.aspectRatio];
-            if (videoSupportsResolution.value && video.resolution) metaParts.push(video.resolution);
-            const meta = metaParts.join(' · ');
+            const variant = currentVideoVariant.value;
+            const metaParts = [];
+            if (variant) metaParts.push(variant.key);
+            if (videoDurationOptions.value.length && video.duration) metaParts.push(`${video.duration}s`);
+            if (videoRatioOptions.value.length && video.aspectRatio) metaParts.push(video.aspectRatio);
+            if (videoResolutionOptions.value.length && video.resolution) metaParts.push(video.resolution);
+            if (Number(video.count) > 1) metaParts.push(`x${video.count}`);
+            const meta = metaParts.join(' · ') || '自动参数';
             const placeholder = createPlaceholder({
                 type: 'video',
                 model: video.model,
@@ -956,65 +4196,94 @@ const app = createApp({
                 meta,
                 logs: [
                     `[系统] 视频任务已加入队列。`,
-                    `[配置] 模型：${video.model} | ${meta}`,
+                    `[配置] 模型：${video.model} | 模式：${variant ? variant.key : '自动'} | ${meta}`,
                 ],
             });
-            if (!usingStartEnd && referenceImages.video.length) {
+            if (videoRoleAllowed('ref') && referenceImages.video.length) {
                 placeholder.logs.push(`[输入] 已附加 ${referenceImages.video.length} 张参考图。`);
             }
-            if (videoReferenceFiles.value.length) {
-                placeholder.logs.push(`[输入] 已附加 ${videoReferenceFiles.value.length} 个本地参考视频。`);
+            if (videoRoleAllowed('videoRef') && (String(video.videoUrls || '').trim() || videoReferenceFiles.value.length)) {
+                placeholder.logs.push(`[输入] 已附加参考视频链接/文件 ${countReferenceUrls(video.videoUrls) + videoReferenceFiles.value.length} 个。`);
             }
-            if (audioReferenceFiles.value.length) {
-                placeholder.logs.push(`[输入] 已附加 ${audioReferenceFiles.value.length} 个本地参考音频。`);
+            if (videoRoleAllowed('audioRef') && (String(video.audioUrls || '').trim() || audioReferenceFiles.value.length)) {
+                placeholder.logs.push(`[输入] 已附加参考音频链接/文件 ${countReferenceUrls(video.audioUrls) + audioReferenceFiles.value.length} 个。`);
             }
             currentLogs.value = placeholder.logs;
 
             try {
-                if (!usingStartEnd) validateReferenceImages('video');
-                const imageCount = videoReferenceCount.value;
-                if (!usingStartEnd && imageCount > cap.maxRefs) {
-                    throw new Error(`当前模型最多支持 ${cap.maxRefs} 张参考图。`);
+                const promptText = String(video.prompt || '').trim();
+                if (cap.promptPolicy === 'required' && !promptText) {
+                    throw new Error('当前模型必须填写提示词。');
                 }
-                if (cap.usesReferenceUrlArrays) {
-                    const videoCount = videoUrlReferenceCount.value;
-                    const audioCount = audioUrlReferenceCount.value;
-                    if (videoCount > cap.maxVideoRefs) {
-                        throw new Error(`当前模型最多支持 ${cap.maxVideoRefs} 个参考视频。`);
+                if (cap.promptMaxChars && promptText.length > cap.promptMaxChars) {
+                    throw new Error(`提示词过长，当前模型最多 ${cap.promptMaxChars} 个字符。`);
+                }
+                if (videoRoleAllowed('ref')) {
+                    validateReferenceImages('video');
+                    const maxImages = videoRoleMax('ref');
+                    if (maxImages && videoReferenceCount.value > maxImages) {
+                        throw new Error(`当前模式最多支持 ${maxImages} 张参考图。`);
                     }
-                    if (audioCount > cap.maxAudioRefs) {
-                        throw new Error(`当前模型最多支持 ${cap.maxAudioRefs} 个参考音频。`);
+                }
+                const videoUrlCount = countReferenceUrls(video.videoUrls) + videoReferenceFiles.value.length;
+                if (videoRoleAllowed('videoRef')) {
+                    const maxVideos = videoRoleMax('videoRef');
+                    if (maxVideos && videoUrlCount > maxVideos) {
+                        throw new Error(`当前模式最多支持 ${maxVideos} 个参考视频。`);
                     }
-                    if (totalVideoMediaReferenceCount.value > cap.maxTotalRefs) {
-                        throw new Error(`当前模型的参考素材合计最多 ${cap.maxTotalRefs} 个。`);
+                }
+                const audioUrlCount = countReferenceUrls(video.audioUrls) + audioReferenceFiles.value.length;
+                if (videoRoleAllowed('audioRef')) {
+                    const maxAudios = videoRoleMax('audioRef');
+                    if (maxAudios && audioUrlCount > maxAudios) {
+                        throw new Error(`当前模式最多支持 ${maxAudios} 个参考音频。`);
                     }
-                    if (!cap.referenceAudioStandalone && audioCount > 0 && imageCount === 0 && videoCount === 0) {
-                        throw new Error('参考音频必须搭配至少一张参考图片或一个参考视频。');
+                }
+                const hasStart = Boolean(String(video.startFrame || '').trim() || video.startFrameFile);
+                const hasEnd = Boolean(String(video.endFrame || '').trim() || video.endFrameFile);
+                const hasSource = Boolean(String(video.sourceVideo || '').trim() || video.sourceVideoFile);
+                const hasImage = videoRoleAllowed('ref') && videoReferenceCount.value > 0;
+                const hasVideoRef = videoRoleAllowed('videoRef') && videoUrlCount > 0;
+                const hasAudioRef = videoRoleAllowed('audioRef') && audioUrlCount > 0;
+                if (variant) {
+                    const provided = {
+                        startFrame: hasStart, endFrame: hasEnd, ref: hasImage,
+                        videoRef: hasVideoRef, audioRef: hasAudioRef, sourceVideo: hasSource,
+                    };
+                    const missing = (variant.required || []).filter(role => !provided[role]);
+                    if (missing.length) {
+                        throw new Error(`当前模式 ${variant.key} 需要提供：${missing.join('、')}。`);
                     }
                 }
                 const payload = new FormData();
-                appendCommonTaskFields(payload, video, resolveVideoApiKey(video.model), { includeReferences: !usingStartEnd });
-                payload.append('duration', video.duration);
-                if (videoSupportsResolution.value && video.resolution) {
-                    payload.append('resolution', video.resolution);
+                appendCommonTaskFields(payload, video, resolveVideoApiKey(video.model), { includeAspectRatio: false });
+                if (video.variant) payload.append('variant', video.variant);
+                if (videoRatioOptions.value.length && video.aspectRatio) payload.append('aspect_ratio', video.aspectRatio);
+                if (videoResolutionOptions.value.length && video.resolution) payload.append('resolution', video.resolution);
+                if (videoDurationOptions.value.length && video.duration) payload.append('duration', video.duration);
+                payload.append('count', String(video.count || 1));
+                if (videoSoundEnabled.value) payload.append('generate_audio', videoGenerateAudio.value ? 'true' : 'false');
+                if (videoNegativePromptEnabled.value) payload.append('negative_prompt', video.negativePrompt || '');
+                payload.append('prompt_enhance', video.promptEnhance ? 'true' : 'false');
+                if (videoRoleAllowed('startFrame')) {
+                    if (video.startFrameFile) payload.append('start_frame_file', video.startFrameFile);
+                    else if (String(video.startFrame || '').trim()) payload.append('start_frame', String(video.startFrame).trim());
                 }
-                if (cap.supportsStartEnd) {
-                    if (video.startFrame.trim()) payload.append('start_frame', video.startFrame.trim());
-                    if (video.endFrame.trim()) payload.append('end_frame', video.endFrame.trim());
+                if (videoRoleAllowed('endFrame')) {
+                    if (video.endFrameFile) payload.append('end_frame_file', video.endFrameFile);
+                    else if (String(video.endFrame || '').trim()) payload.append('end_frame', String(video.endFrame).trim());
                 }
-                if (cap.usesReferenceUrlArrays) {
-                    video.videoUrls.split('\n').map(s => s.trim()).filter(Boolean).forEach(url => {
-                        payload.append('video_url', url);
-                    });
-                    video.audioUrls.split('\n').map(s => s.trim()).filter(Boolean).forEach(url => {
-                        payload.append('audio_url', url);
-                    });
+                if (videoRoleAllowed('sourceVideo')) {
+                    if (video.sourceVideoFile) payload.append('source_video_file', video.sourceVideoFile);
+                    else if (String(video.sourceVideo || '').trim()) payload.append('source_video', String(video.sourceVideo).trim());
+                }
+                if (videoRoleAllowed('videoRef')) {
+                    String(video.videoUrls || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(url => payload.append('video_url', url));
                     videoReferenceFiles.value.forEach(file => payload.append('video_file', file));
+                }
+                if (videoRoleAllowed('audioRef')) {
+                    String(video.audioUrls || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(url => payload.append('audio_url', url));
                     audioReferenceFiles.value.forEach(file => payload.append('audio_file', file));
-                    if (video.model !== 'sd2.5-cc') payload.append('generate_audio', video.generateAudio ? 'true' : 'false');
-                } else if (cap.supportsVideoReference && video.videoReference.trim()) {
-                    payload.append('video_reference', video.videoReference.trim());
-                    payload.append('video_reference_field', cap.videoReferenceField || 'video_reference');
                 }
 
                 const res = await fetch('/api/video', { method: 'POST', body: payload });
@@ -1109,7 +4378,10 @@ const app = createApp({
             tab, isLoading, isSubmitting,
             authSettings, systemSettings,
             config, image, video,
-            imageModelOptions, videoModelOptions, currentImageCapability, imageAspectRatios, imageSizeOptions, imageSupportsQuality, imageQualityOptions, imageQualityLabels: IMAGE_QUALITY_LABELS, currentVideoCapability, videoSupportsResolution, videoDurationOptions, videoDurationRange, videoDurationMin, videoDurationMax,
+            imageModelOptions, videoModelOptions, currentImageCapability, imageAspectRatios, imageSizeOptions, imageSupportsQuality, imageQualityOptions, imageQualityLabels: IMAGE_QUALITY_LABELS,
+            currentVideoCapability, currentVideoVariant, videoVariantOptions, videoRatioOptions, videoResolutionOptions, videoDurationOptions, videoCountOptions,
+            videoSoundEnabled, videoNegativePromptEnabled, videoPromptPolicy, videoGenerateAudio, videoRoleAllowed, videoRoleMax, videoRefDurationHint,
+            onVideoFileChange, clearVideoFile,
             videoReferenceFiles, audioReferenceFiles,
             imageReferenceCount, videoReferenceCount, videoUrlReferenceCount, audioUrlReferenceCount, totalVideoMediaReferenceCount,
             onVideoReferenceFilesChange, onAudioReferenceFilesChange,

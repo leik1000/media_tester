@@ -16,10 +16,10 @@ DEFAULT_CONFIG_PATH = ""
 DEFAULT_BASE_URL = "https://api.pixellelabs.com"
 DEFAULT_CREATE_PATH = "/v1/videos"
 DEFAULT_STATUS_PATH = "/v1/videos/{task_id}"
-DEFAULT_MODEL = "sora2"
+DEFAULT_MODEL = "kling-4-5"
 DEFAULT_PROMPT = "A cinematic hummingbird flying through a sunlit garden"
 DEFAULT_ASPECT_RATIO = "16:9"
-DEFAULT_DURATION = 4
+DEFAULT_DURATION = 5
 DEFAULT_TIMEOUT_SECONDS = 30 * 60
 DEFAULT_POLL_INTERVAL = 10.0
 DEFAULT_REQUEST_TIMEOUT = 600
@@ -153,7 +153,7 @@ def local_file_to_data_url(file_path: str) -> str:
 
 
 def coerce_config_value(key: str, value: str) -> Any:
-    if key in {"duration", "seconds", "timeout", "request_timeout"}:
+    if key in {"duration", "seconds", "timeout", "request_timeout", "count"}:
         return int(value)
     if key == "poll_interval":
         return float(value)
@@ -188,6 +188,14 @@ def build_settings(args: argparse.Namespace) -> dict[str, Any]:
         "duration": DEFAULT_DURATION,
         "seconds": None,
         "resolution": None,
+        "variant": None,
+        "count": None,
+        "generate_audio": None,
+        "negative_prompt": None,
+        "prompt_enhance": None,
+        "start_frame": None,
+        "end_frame": None,
+        "source_video": None,
         "video_reference": None,
         "video_reference_field": "video_reference",
         "video_url": [],
@@ -276,11 +284,7 @@ def parse_extra_fields(items: list[str]) -> dict[str, Any]:
 
 def resolve_reference_images(settings: dict[str, Any]) -> list[str]:
     values = [str(item).strip() for item in settings["image_url"] if str(item).strip()]
-    for file_path in settings["image_file"]:
-        if str(settings.get("model") or "").strip() in {"sora-v3-pro", "sora-v3-fast"}:
-            raise RuntimeError(
-                "Sora V3 local references must be published as HTTP(S) URLs before building the payload"
-            )
+    for file_path in settings.get("image_file") or []:
         values.append(local_file_to_data_url(str(file_path)))
     return values
 
@@ -295,10 +299,14 @@ def resolve_reference_urls(settings: dict[str, Any], key: str) -> list[str]:
 
 
 def build_payload(settings: dict[str, Any]) -> dict[str, Any]:
+    """按 fish2api /v1/videos 契约构造请求体（与 media_tester 现有字段一一对应）。"""
+    prompt = settings.get("prompt")
     payload: dict[str, Any] = {
         "model": settings["model"],
-        "prompt": settings["prompt"],
+        "prompt": "" if prompt is None else str(prompt),
     }
+    if settings.get("variant"):
+        payload["variant"] = str(settings["variant"]).strip()
     if settings.get("aspect_ratio"):
         payload["aspect_ratio"] = settings["aspect_ratio"]
     if settings.get("size"):
@@ -309,49 +317,52 @@ def build_payload(settings: dict[str, Any]) -> dict[str, Any]:
         payload["seconds"] = settings["seconds"]
     if settings.get("resolution"):
         payload["resolution"] = settings["resolution"]
-    if settings["model"] == "sd2.5-cc":
-        if settings.get("image_file"):
-            raise ValueError("Publish reference files as HTTP(S) URLs first")
-        references = [
-            {"role": role, "url": url}
-            for role in ("image", "video", "audio")
-            for url in resolve_reference_urls(settings, role + "_url")
-        ]
-        payload.pop("duration", None)
-        payload.pop("size", None)
-        payload["seconds"] = int(settings.get("seconds") or settings["duration"])
-        payload["video"] = {"version": 1, "mode": "reference" if references else "text", "references": references}
-        payload.update(parse_extra_fields(settings["extra_field"]))
-        return payload
-    is_sora_v3 = str(settings.get("model") or "").strip() in {
-        "sora-v3-pro",
-        "sora-v3-fast",
-    }
-    if not is_sora_v3:
-        if settings.get("start_frame"):
-            payload["start_frame"] = settings["start_frame"]
-        if settings.get("end_frame"):
-            payload["end_frame"] = settings["end_frame"]
-        if settings.get("video_reference"):
-            video_reference_field = str(
-                settings.get("video_reference_field") or "video_reference"
-            ).strip() or "video_reference"
-            payload[video_reference_field] = settings["video_reference"]
+    if settings.get("count") is not None:
+        try:
+            payload["count"] = int(settings["count"])
+        except (TypeError, ValueError):
+            payload["count"] = settings["count"]
+    if settings.get("generate_audio") is not None:
+        payload["generate_audio"] = bool(settings["generate_audio"])
+    negative_prompt = str(settings.get("negative_prompt") or "").strip()
+    if negative_prompt:
+        payload["negative_prompt"] = negative_prompt
+    if settings.get("prompt_enhance"):
+        payload["prompt_enhance"] = True
+    if str(settings.get("start_frame") or "").strip():
+        payload["start_frame"] = str(settings["start_frame"]).strip()
+    if str(settings.get("end_frame") or "").strip():
+        payload["end_frame"] = str(settings["end_frame"]).strip()
+    if str(settings.get("source_video") or "").strip():
+        payload["source_video"] = str(settings["source_video"]).strip()
 
     references = resolve_reference_images(settings)
     if references:
         payload["image_urls"] = references
-    if is_sora_v3:
-        video_urls = resolve_reference_urls(settings, "video_url")
-        audio_urls = resolve_reference_urls(settings, "audio_url")
-        if video_urls:
-            payload["video_urls"] = video_urls
-        if audio_urls:
-            payload["audio_urls"] = audio_urls
-        payload["generate_audio"] = bool(settings.get("generate_audio", True))
+    video_urls = resolve_reference_urls(settings, "video_url")
+    if video_urls:
+        payload["video_urls"] = video_urls
+    audio_urls = resolve_reference_urls(settings, "audio_url")
+    if audio_urls:
+        payload["audio_urls"] = audio_urls
 
-    payload.update(parse_extra_fields(settings["extra_field"]))
+    payload.update(parse_extra_fields(settings.get("extra_field") or []))
     return payload
+
+
+def extract_error_message(data: dict[str, Any]) -> str:
+    """从 fish2api 失败响应中提取可读错误文案。"""
+    if not isinstance(data, dict):
+        return ""
+    direct = str(data.get("error_message") or "").strip()
+    if direct:
+        return direct
+    error = data.get("error")
+    if isinstance(error, dict):
+        return str(error.get("message") or "").strip()
+    if isinstance(error, str):
+        return error.strip()
+    return str(data.get("message") or data.get("detail") or "").strip()
 
 
 def request_json(

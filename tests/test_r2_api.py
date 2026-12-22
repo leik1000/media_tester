@@ -76,22 +76,29 @@ class R2ApiTests(unittest.IsolatedAsyncioTestCase):
                 upload.close.assert_awaited_once()
                 self.assertFalse(background.tasks)
 
-    async def test_sora_video_upload_works_without_app_public_base_url(self):
+    async def test_video_upload_works_without_app_public_base_url(self):
         upload = SimpleNamespace(filename="reference.mp4", content_type="video/mp4",
                                  file=io.BytesIO(b"video"), close=AsyncMock())
-        form = Form(model="sora-v3-pro", duration="8", image_url=[self.url], video_file=[upload])
+        form = Form(model="seedance-2.0", prompt="两只猫", variant="i2v_start_ref",
+                    duration="6", resolution="720p", aspect_ratio="16:9", count="2",
+                    image_url=[self.url], video_file=[upload])
         request = SimpleNamespace(form=AsyncMock(return_value=form))
         background = BackgroundTasks()
         with patch.object(app.r2, "upload_chunks", return_value={
             "url": "https://media.example.com/media-tester/references/video/ref.mp4",
-        }):
+        }), patch.object(app.r2, "object_key", return_value="references/video/ref.mp4"):
             await app.generate_video(request, background)
         settings = background.tasks[0].args[1]
         self.assertEqual(settings["image_file"], [])
         self.assertEqual(settings["image_url"], [self.url])
+        self.assertEqual(settings["variant"], "i2v_start_ref")
+        self.assertEqual(settings["count"], 2)
         self.assertTrue(settings["video_url"][0].startswith("https://media.example.com/"))
         payload = app.video_runner.build_payload(settings)
         self.assertEqual(payload["image_urls"], [self.url])
+        self.assertEqual(payload["video_urls"], ["https://media.example.com/media-tester/references/video/ref.mp4"])
+        self.assertEqual(payload["variant"], "i2v_start_ref")
+        self.assertEqual(payload["count"], 2)
 
     async def test_download_streams_r2_object_and_closes_body(self):
         app.db_create_task("task", "image", {"model": "test"})

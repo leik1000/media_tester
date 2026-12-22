@@ -39,8 +39,6 @@ SESSION_COOKIE = "media_tester_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
 THUMBNAIL_SIZE = (480, 270)
 REFERENCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
-SORA_V3_MODELS = {"sora-v3-pro", "sora-v3-fast"}
-SORA_V3_RATIOS = {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -426,40 +424,6 @@ def validate_http_reference_urls(urls: list[str], label: str) -> None:
             raise HTTPException(status_code=400, detail=f"{label}必须是完整的 HTTP(S) URL")
 
 
-def validate_sora_v3_video_request(
-    *,
-    model: str,
-    aspect_ratio: str,
-    resolution: str,
-    duration: int,
-    image_count: int,
-    video_count: int,
-    audio_count: int,
-    has_start_frame: bool = False,
-    has_end_frame: bool = False,
-) -> None:
-    if model not in SORA_V3_MODELS:
-        return
-    if aspect_ratio not in SORA_V3_RATIOS:
-        raise HTTPException(status_code=400, detail="Sora V3 不支持该视频比例")
-    if resolution and resolution != "720p":
-        raise HTTPException(status_code=400, detail="Sora V3 分辨率固定为 720p")
-    if duration < 4 or duration > 15:
-        raise HTTPException(status_code=400, detail="Sora V3 时长必须是 4-15 秒的整数")
-    if has_start_frame or has_end_frame:
-        raise HTTPException(status_code=400, detail="Sora V3 不使用 start_frame 或 end_frame")
-    if image_count > 9:
-        raise HTTPException(status_code=400, detail="Sora V3 最多支持 9 张参考图")
-    if video_count > 3:
-        raise HTTPException(status_code=400, detail="Sora V3 最多支持 3 个参考视频")
-    if audio_count > 3:
-        raise HTTPException(status_code=400, detail="Sora V3 最多支持 3 个参考音频")
-    if image_count + video_count + audio_count > 12:
-        raise HTTPException(status_code=400, detail="Sora V3 参考素材合计最多 12 个")
-    if audio_count and not image_count and not video_count:
-        raise HTTPException(status_code=400, detail="参考音频必须搭配参考图片或参考视频")
-
-
 def now_label() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -483,7 +447,18 @@ def task_meta(task_type: str, settings: dict[str, Any]) -> str:
         if image_runner.supports_openai_quality(str(settings.get("model") or "")):
             meta = f"{meta} · {settings.get('quality') or image_runner.DEFAULT_OPENAI_QUALITY}"
         return meta
-    return f"{settings.get('duration')}s · {settings.get('aspect_ratio')} · {settings.get('resolution')}"
+    parts = []
+    if settings.get("variant"):
+        parts.append(str(settings["variant"]))
+    if settings.get("duration") is not None:
+        parts.append(f"{settings['duration']}s")
+    if settings.get("aspect_ratio"):
+        parts.append(str(settings["aspect_ratio"]))
+    if settings.get("resolution"):
+        parts.append(str(settings["resolution"]))
+    if settings.get("count") and int(settings.get("count") or 1) > 1:
+        parts.append(f"x{settings['count']}")
+    return " · ".join(parts) or "自动参数"
 
 
 def db_create_task(task_id: str, task_type: str, settings: dict[str, Any]) -> None:
@@ -1116,8 +1091,11 @@ def run_video_task(internal_task_id: str, settings: dict):
         status = str(result.get("status") or "").strip().lower()
         
         if status != "completed":
+            message = video_runner.extract_error_message(result) or "视频任务失败。"
             store["status"] = "failed"
+            store["error"] = message
             store["raw"] = summarize_task_data(result)
+            store["logs"].append(f"错误：{message}")
             db_mark_finished(internal_task_id, store, "failed")
             return
              
@@ -1152,166 +1130,124 @@ def run_video_task(internal_task_id: str, settings: dict):
 
 @app.post("/api/video")
 async def generate_video(request: Request, background_tasks: BackgroundTasks):
+    """视频生成（fish2api /v1/videos 契约）：参考素材统一转存 media_tester 自己的 R2 后传公网 URL。"""
     form = await request.form()
     model = form_value(form, "model", video_runner.DEFAULT_MODEL).strip()
-    try:
-        duration = int(
-            form_value(form, "duration", str(video_runner.DEFAULT_DURATION))
-            or video_runner.DEFAULT_DURATION
-        )
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="视频时长必须是整数") from exc
-    aspect_ratio = form_value(
-        form, "aspect_ratio", video_runner.DEFAULT_ASPECT_RATIO
-    ).strip()
-    resolution = form_value(form, "resolution").strip()
-
-    if model in SORA_V3_MODELS or model == "sd2.5-cc":
-        image_values = form_media_urls(
-            form,
-            "image_url",
-            "image_urls",
-            "input_reference",
-            "reference_image_urls",
-        )
-        video_values = form_media_urls(
-            form,
-            "reference_video",
-            "reference_videos",
-            "video_urls",
-            "video_url",
-            "input_videos",
-            "input_video",
-        )
-        audio_values = form_media_urls(
-            form,
-            "audio_url",
-            "audio_urls",
-            "input_audios",
-            "input_audio",
-        )
-        remote_images, local_images = split_reference_urls(image_values)
-        remote_videos, local_videos = split_reference_urls(video_values)
-        remote_audios, local_audios = split_reference_urls(audio_values)
-        image_upload_count = sum(
-            1
-            for item in form.getlist("image_file")
-            if str(getattr(item, "filename", "") or "").strip()
-        )
-        video_upload_count = sum(
-            1
-            for item in form.getlist("video_file")
-            if str(getattr(item, "filename", "") or "").strip()
-        )
-        audio_upload_count = sum(
-            1
-            for item in form.getlist("audio_file")
-            if str(getattr(item, "filename", "") or "").strip()
-        )
-        if model == "sd2.5-cc":
-            resolution = resolution or "480p"
-            if aspect_ratio not in SORA_V3_RATIOS or resolution not in {"480p", "720p", "1080p", "4K"} or not 5 <= duration <= 30:
-                raise HTTPException(400, "sd2.5-cc 视频比例、分辨率或时长不受支持（5–30 秒）")
-            if local_images or local_videos or local_audios:
-                raise HTTPException(400, "请上传参考文件或提供 HTTP(S) 素材地址")
-            if len(remote_images) + image_upload_count > 30 or len(remote_videos) + video_upload_count > 10 or len(remote_audios) + audio_upload_count > 10:
-                raise HTTPException(400, "sd2.5-cc 最多支持 30 张图片、10 个视频和 10 个音频")
-        validate_sora_v3_video_request(
-            model=model,
-            aspect_ratio=aspect_ratio,
-            resolution=resolution or "720p",
-            duration=duration,
-            image_count=len(remote_images) + len(local_images) + image_upload_count,
-            video_count=len(remote_videos) + len(local_videos) + video_upload_count,
-            audio_count=len(remote_audios) + len(local_audios) + audio_upload_count,
-            has_start_frame=bool(form_value(form, "start_frame").strip()),
-            has_end_frame=bool(form_value(form, "end_frame").strip()),
-        )
-
-        new_reference_files: list[str] = []
+    duration_raw = form_value(form, "duration").strip()
+    duration = None
+    if duration_raw:
         try:
-            uploaded_image_paths, uploaded_image_urls = await save_reference_uploads(
-                form, "image_file", "image"
-            )
-            new_reference_files.extend(uploaded_image_paths)
-            uploaded_video_paths, uploaded_video_urls = await save_reference_uploads(
-                form, "video_file", "video"
-            )
-            new_reference_files.extend(uploaded_video_paths)
-            uploaded_audio_paths, uploaded_audio_urls = await save_reference_uploads(
-                form, "audio_file", "audio"
-            )
-            new_reference_files.extend(uploaded_audio_paths)
+            duration = int(float(duration_raw))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="视频时长必须是整数") from exc
+    aspect_ratio = form_value(form, "aspect_ratio").strip()
+    resolution = form_value(form, "resolution").strip()
+    variant = form_value(form, "variant").strip()
+    count_raw = form_value(form, "count").strip()
+    try:
+        count = int(count_raw) if count_raw else 1
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="生成数量必须是整数") from exc
+    if count < 1:
+        raise HTTPException(status_code=400, detail="生成数量必须大于 0")
+    proxy_url = form_value(form, "proxy_url")
 
-            remote_images = await run_in_threadpool(prepare_reference_urls, remote_images, "image", form_value(form, "proxy_url"))
-            remote_videos = await run_in_threadpool(prepare_reference_urls, remote_videos, "video", form_value(form, "proxy_url"))
-            remote_audios = await run_in_threadpool(prepare_reference_urls, remote_audios, "audio", form_value(form, "proxy_url"))
+    image_urls: list[str] = []
+    video_urls: list[str] = []
+    audio_urls: list[str] = []
+    start_frame = ""
+    end_frame = ""
+    source_video = ""
+    uploaded_keys: list[str] = []
+    try:
+        for field_name, media_kind, bucket in (
+            ("image_file", "image", image_urls),
+            ("video_file", "video", video_urls),
+            ("audio_file", "audio", audio_urls),
+        ):
+            keys, urls = await save_reference_uploads(form, field_name, media_kind)
+            uploaded_keys.extend(keys)
+            bucket.extend(urls)
+        for field_name, media_kind in (
+            ("start_frame_file", "image"),
+            ("end_frame_file", "image"),
+            ("source_video_file", "video"),
+        ):
+            keys, urls = await save_reference_uploads(form, field_name, media_kind)
+            uploaded_keys.extend(keys)
+            if urls:
+                if field_name == "start_frame_file":
+                    start_frame = urls[0]
+                elif field_name == "end_frame_file":
+                    end_frame = urls[0]
+                else:
+                    source_video = urls[0]
 
-            image_urls = [
-                *remote_images,
-                *uploaded_image_urls,
-            ]
-            video_urls = [
-                *remote_videos,
-                *uploaded_video_urls,
-            ]
-            audio_urls = [
-                *remote_audios,
-                *uploaded_audio_urls,
-            ]
-            validate_http_reference_urls(image_urls, "参考图片")
-            validate_http_reference_urls(video_urls, "参考视频")
-            validate_http_reference_urls(audio_urls, "参考音频")
-        except Exception:
-            cleanup_objects(new_reference_files)
-            raise
+        async def _remote_urls(field_names: tuple[str, ...], media_kind: str, single: bool = False):
+            values = form_media_urls(form, *field_names)
+            if not values:
+                return "" if single else []
+            prepared = await run_in_threadpool(
+                prepare_reference_urls,
+                values[:1] if single else values,
+                media_kind,
+                proxy_url,
+            )
+            if single:
+                return prepared[0] if prepared else ""
+            return prepared
 
-        media_settings = {
-            "start_frame": "",
-            "end_frame": "",
-            "video_reference": "",
-            "video_reference_field": "video_reference",
-            "image_url": image_urls,
-            "image_file": [],
-            "video_url": video_urls,
-            "audio_url": audio_urls,
-            "generate_audio": form_bool(form, "generate_audio", True),
-        }
-        if model in SORA_V3_MODELS:
-            resolution = "720p"
-    else:
-        uploaded_urls = await save_uploaded_images(form)
-        remote_urls, _ = split_reference_urls(form_urls(form))
-        proxy_url = form_value(form, "proxy_url")
-        remote_urls = await run_in_threadpool(prepare_reference_urls, remote_urls, "image", proxy_url)
-        frames = {}
-        for field, kind in (("start_frame", "image"), ("end_frame", "image"), ("video_reference", "video")):
-            value = form_value(form, field).strip()
-            frames[field] = (await run_in_threadpool(prepare_reference_urls, [value], kind, proxy_url))[0] if value else ""
-        media_settings = {
-            **frames,
-            "video_reference_field": form_value(form, "video_reference_field")
-            or "video_reference",
-            "image_url": remote_urls + uploaded_urls,
-            "image_file": [],
-            "video_url": [],
-            "audio_url": [],
-            "generate_audio": form_bool(form, "generate_audio", True),
-        }
+        image_urls.extend(await _remote_urls(("image_url", "image_urls", "reference_images"), "image"))
+        video_urls.extend(await _remote_urls(("video_url", "video_urls", "reference_videos", "reference_video"), "video"))
+        audio_urls.extend(await _remote_urls(("audio_url", "audio_urls", "reference_audios", "reference_audio"), "audio"))
+        if not start_frame:
+            start_frame = await _remote_urls(("start_frame",), "image", single=True)
+        if not end_frame:
+            end_frame = await _remote_urls(("end_frame",), "image", single=True)
+        if not source_video:
+            source_video = await _remote_urls(("source_video", "source_videos"), "video", single=True)
+
+        validate_http_reference_urls(image_urls, "参考图片")
+        validate_http_reference_urls(video_urls, "参考视频")
+        validate_http_reference_urls(audio_urls, "参考音频")
+        if start_frame:
+            validate_http_reference_urls([start_frame], "首帧图片")
+        if end_frame:
+            validate_http_reference_urls([end_frame], "尾帧图片")
+        if source_video:
+            validate_http_reference_urls([source_video], "源视频")
+    except Exception:
+        cleanup_objects(uploaded_keys)
+        raise
+
+    generate_audio = None
+    if form.get("generate_audio") is not None:
+        generate_audio = form_bool(form, "generate_audio", False)
 
     settings = {
         "base_url": form_value(form, "base_url", video_runner.DEFAULT_BASE_URL),
-        "proxy_url": form_value(form, "proxy_url"),
+        "proxy_url": proxy_url,
         "api_key": form_value(form, "api_key"),
         "create_path": video_runner.DEFAULT_CREATE_PATH,
         "status_path": video_runner.DEFAULT_STATUS_PATH,
         "model": model,
+        "variant": variant,
         "prompt": form_value(form, "prompt", video_runner.DEFAULT_PROMPT),
         "aspect_ratio": aspect_ratio,
         "size": form_value(form, "size"),
         "duration": duration,
         "resolution": resolution,
-        **media_settings,
+        "count": count,
+        "generate_audio": generate_audio,
+        "negative_prompt": form_value(form, "negative_prompt").strip(),
+        "prompt_enhance": form_bool(form, "prompt_enhance", False),
+        "start_frame": start_frame,
+        "end_frame": end_frame,
+        "source_video": source_video,
+        "image_url": image_urls,
+        "image_file": [],
+        "video_url": video_urls,
+        "audio_url": audio_urls,
     }
     settings["request_timeout"] = 600
     settings["proxies"] = build_proxies(settings.get("proxy_url", ""))
@@ -1330,12 +1266,13 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
         "raw": None,
         "error": None,
         "api_task_id": None,
-        "request_payload": None
+        "request_payload": None,
     }
     db_create_task(internal_task_id, "video", settings)
-    
+
     background_tasks.add_task(run_video_task, internal_task_id, settings)
     return {"internal_task_id": internal_task_id}
+
 
 @app.get("/api/task/{internal_task_id}")
 def get_task_status(internal_task_id: str, detail: bool = False):
