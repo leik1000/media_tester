@@ -459,7 +459,7 @@
 
                     <!-- Results Grid -->
                     <div v-if="results.length" class="grid grid-cols-5 gap-3">
-                        <button v-for="item in paginatedResults" :key="item.id" @click="openPreview(item)" :draggable="item.status === 'completed' && !!item.url" @dragstart="onResultDragStart($event, item)" class="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
+                        <button v-for="item in paginatedResults" :key="item.id" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
                             <div class="relative aspect-video overflow-hidden bg-black/30">
                                 <img v-if="item.status === 'completed'" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
                                 <div v-else-if="item.status === 'error' || item.status === 'failed'" class="flex h-full w-full flex-col items-center justify-center bg-red-950/30 p-4 text-center">
@@ -501,12 +501,13 @@
 
                 <!-- Preview Modal -->
                 <transition name="fade">
-                    <div v-if="selectedResult" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl" @click.self="closePreview">
+                    <div v-if="selectedResult" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl transition-opacity duration-150" :class="previewDragOut ? 'pointer-events-none opacity-0' : ''" @click.self="closePreview">
                         <div class="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-950/90 shadow-[0_30px_90px_rgba(0,0,0,0.65)]">
                             <div class="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-4">
                                 <div class="min-w-0">
                                     <p class="text-sm font-semibold text-white">{{ selectedResult.model }}</p>
                                     <p class="truncate text-xs text-gray-500">{{ selectedResult.meta }} · {{ selectedResult.createdAt }}</p>
+                                    <p v-if="selectedResult.type === 'image' && selectedResult.status === 'completed'" class="mt-0.5 text-[11px] text-indigo-300/80">提示：直接把图片拖到右侧对话框，即可作为对话图片</p>
                                 </div>
                                 <button @click="closePreview" class="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-gray-300 transition hover:bg-white/10 hover:text-white">
                                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
@@ -539,7 +540,7 @@
                                     </div>
                                 </div>
                                 <div v-else-if="selectedResult.type === 'image'" @wheel.prevent="onPreviewImageWheel" @pointerdown="startPreviewImageDrag" @pointermove="movePreviewImageDrag" @pointerup="endPreviewImageDrag" @pointercancel="endPreviewImageDrag" class="flex max-h-[68vh] min-h-[260px] touch-none items-center justify-center overflow-auto rounded-2xl">
-                                    <img :src="selectedResult.url" :style="previewImageStyle" draggable="false" class="mx-auto max-h-[68vh] max-w-full rounded-2xl border border-white/10 object-contain shadow-2xl">
+                                    <img :src="selectedResult.url" :style="previewImageStyle" :draggable="previewImageScale <= 1" @dragstart="onPreviewImageDragStart($event, selectedResult)" @dragend="onPreviewImageDragEnd" class="mx-auto max-h-[68vh] max-w-full rounded-2xl border border-white/10 object-contain shadow-2xl">
                                 </div>
                                 <video v-else controls autoplay class="mx-auto max-h-[68vh] w-full rounded-2xl border border-white/10 bg-black shadow-2xl">
                                     <source :src="selectedResult.url" type="video/mp4">
@@ -692,7 +693,7 @@
         @keyframes shimmer { 100% { transform: translateX(100%); } }
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
-    <script src="/static/chat.js?v=20261222-chat"></script>
-    <script src="/static/app.js?v=20261222-frames"></script>
+    <script src="/static/chat.js?v=20261223-chatdrag5"></script>
+    <script src="/static/app.js?v=20261223-chatdrag5"></script>
 </body>
 </html>

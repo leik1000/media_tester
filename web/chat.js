@@ -72,8 +72,35 @@
         .image-message { background-color: transparent !important; padding: 0 !important; }
         .image-message > *, .image-message > * > * { border-radius: 10px !important; }
         .image-message img { max-height: 150px !important; width: auto !important; max-width: 100% !important; object-fit: cover !important; border-radius: 10px !important; }
-        #file-attachment-container { background-color: rgba(0, 0, 0, 0.25) !important; border-radius: 8px !important; }
-        .file-attachment { background-color: rgba(255, 255, 255, 0.08) !important; border-radius: 8px !important; }
+        #file-attachment-container {
+            background-color: rgba(15, 23, 42, 0.92) !important;
+            border: 1px solid rgba(129, 140, 248, 0.35) !important;
+            border-radius: 12px !important;
+            box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35) !important;
+            top: -3.35em !important;
+            left: 4% !important;
+            width: calc(92% - 8px) !important;
+            height: 3.35em !important;
+            padding: 0 6px !important;
+            box-sizing: border-box !important;
+        }
+        .file-attachment {
+            background-color: rgba(255, 255, 255, 0.1) !important;
+            border: 1px solid rgba(255, 255, 255, 0.18) !important;
+            border-radius: 10px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
+            margin-top: 3px !important;
+            margin-bottom: 0 !important;
+            margin-inline-end: 8px !important;
+            width: 2.75em !important;
+            height: 2.75em !important;
+        }
+        .image-attachment { border-radius: 9px !important; }
+        .remove-file-attachment-button {
+            background-color: #0f172a !important;
+            border-color: rgba(255, 255, 255, 0.35) !important;
+        }
+        .remove-file-attachment-button .x-icon { color: #e2e8f0 !important; }
         .ai-message-text pre, .user-message-text pre {
             background: rgba(0, 0, 0, 0.45) !important;
             border-radius: 6px !important;
@@ -128,6 +155,11 @@
             const streaming = ref(false);
             const statusText = ref('');
             const chatEl = ref(null);
+            const panelRoot = ref(null);
+            const dragActive = ref(false);
+            const attachBusy = ref(false);
+            const attachNotice = ref('');
+            let attachNoticeTimer = null;
 
             const footerInfo = reactive({
                 contextUsed: 0,
@@ -706,6 +738,246 @@
                 runStream(content, files, controller, signals);
             };
 
+            // ------------------------------------------------------------------ drag & drop images
+            // deep-chat 原生只接收 dataTransfer.files；从画廊/预览图拖入的是图片 URL 数据，
+            // 这里先把图片读成 File，再交给 deep-chat 的附件区域（输入框上方的缩略卡片）。
+            const IMAGE_MIME_BY_EXT = {
+                png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+                gif: 'image/gif', bmp: 'image/bmp', avif: 'image/avif',
+            };
+
+            const showAttachNotice = (message) => {
+                attachNotice.value = String(message || '');
+                if (attachNoticeTimer) {
+                    clearTimeout(attachNoticeTimer);
+                    attachNoticeTimer = null;
+                }
+                if (attachNotice.value) {
+                    attachNoticeTimer = setTimeout(() => {
+                        attachNotice.value = '';
+                        attachNoticeTimer = null;
+                    }, 4000);
+                }
+            };
+
+            const normalizeImageType = (type, source) => {
+                const clean = String(type || '').split(';')[0].trim().toLowerCase();
+                if (clean.startsWith('image/')) return clean;
+                const match = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(String(source || ''));
+                return (match && IMAGE_MIME_BY_EXT[match[1].toLowerCase()]) || 'image/png';
+            };
+
+            const ensureImageName = (name, type) => {
+                const extension = (Object.keys(IMAGE_MIME_BY_EXT).find(ext => IMAGE_MIME_BY_EXT[ext] === type && ext !== 'jpeg') || 'png');
+                let base = String(name || '').split(/[\\/]/).pop().trim();
+                try { base = decodeURIComponent(base); } catch (error) { /* keep raw text */ }
+                if (!base) base = 'gallery-image';
+                if (!/\.[a-z0-9]+$/i.test(base)) base = `${base}.${extension}`;
+                return base;
+            };
+
+            const fetchGalleryImageFile = async (item) => {
+                const url = String(item && item.url || '').trim();
+                const taskId = String(item && item.taskId || '').trim();
+                const candidates = [];
+                if (taskId) candidates.push(`/api/task/${encodeURIComponent(taskId)}/download`);
+                if (url) candidates.push(url);
+                if (!candidates.length) throw new Error('图片地址为空');
+                let lastError = null;
+                for (const target of candidates) {
+                    try {
+                        const response = await fetch(target, { credentials: 'same-origin' });
+                        if (!response.ok) throw new Error(`读取图片失败（${response.status}）`);
+                        const blob = await response.blob();
+                        if (!blob || !blob.size) throw new Error('图片内容为空');
+                        // 服务端下载接口返回附件头，fetch 得到的 blob.type 可能不是 image/*，按文件名/URL 兜底
+                        const type = normalizeImageType(blob.type, url || item.name || '');
+                        return new File([blob], ensureImageName(item.name || url, type), { type });
+                    } catch (error) {
+                        lastError = error;
+                    }
+                }
+                throw lastError || new Error('读取图片失败');
+            };
+
+            const focusChatInput = () => {
+                const el = chatEl.value;
+                if (el && typeof el.focusInput === 'function') {
+                    try { el.focusInput(); } catch (error) { /* ignore */ }
+                }
+            };
+
+            const injectFilesIntoDeepChat = (files) => {
+                const el = chatEl.value;
+                const dropTarget = el && el.shadowRoot ? el.shadowRoot.querySelector('#drag-and-drop') : null;
+                const list = Array.from(files || []).filter(Boolean);
+                if (!dropTarget || !list.length) return false;
+                try {
+                    if (typeof dropTarget.ondrop === 'function') {
+                        dropTarget.ondrop({ preventDefault() {}, dataTransfer: { files: list } });
+                        return true;
+                    }
+                } catch (error) {
+                    console.error('注入图片附件失败', error);
+                }
+                try {
+                    if (typeof DataTransfer !== 'undefined' && typeof DragEvent !== 'undefined') {
+                        const transfer = new DataTransfer();
+                        list.forEach(file => transfer.items.add(file));
+                        dropTarget.dispatchEvent(new DragEvent('drop', { bubbles: false, cancelable: true, dataTransfer: transfer }));
+                        return true;
+                    }
+                } catch (error) {
+                    console.error('派发拖放事件失败', error);
+                }
+                return false;
+            };
+
+            const countPendingAttachments = () => {
+                const el = chatEl.value;
+                const container = el && el.shadowRoot ? el.shadowRoot.querySelector('#file-attachment-container') : null;
+                return container ? container.querySelectorAll('.file-attachment').length : 0;
+            };
+
+            // deep-chat 通过 FileReader 异步把文件变成缩略卡片，稍等片刻确认卡片确实出现
+            const waitForAttachmentCount = async (minCount, timeoutMs = 1500) => {
+                const startedAt = Date.now();
+                while (Date.now() - startedAt < timeoutMs) {
+                    if (countPendingAttachments() >= minCount) return true;
+                    await new Promise(resolve => setTimeout(resolve, 40));
+                }
+                return countPendingAttachments() >= minCount;
+            };
+
+            const addFilesToChat = (files) => {
+                const list = Array.from(files || []).filter(file => file && typeof file === 'object');
+                if (!list.length) return false;
+                const imageFiles = list.filter(file => {
+                    const type = String(file.type || '');
+                    return type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(String(file.name || ''));
+                });
+                if (!imageFiles.length) {
+                    showAttachNotice('对话只支持添加图片');
+                    return false;
+                }
+                const maxCount = Math.max(1, Number(settingsForm.image_max_count) || 4);
+                const remaining = maxCount - countPendingAttachments();
+                if (remaining <= 0) {
+                    showAttachNotice(`每条消息最多支持 ${maxCount} 张图片`);
+                    return false;
+                }
+                const accepted = imageFiles.slice(0, remaining);
+                if (!injectFilesIntoDeepChat(accepted)) {
+                    showAttachNotice('对话组件尚未准备好，请稍后重试');
+                    return false;
+                }
+                if (imageFiles.length > accepted.length) {
+                    showAttachNotice(`每条消息最多支持 ${maxCount} 张图片，已忽略多余的 ${imageFiles.length - accepted.length} 张`);
+                } else if (list.length > imageFiles.length) {
+                    showAttachNotice(`已忽略 ${list.length - imageFiles.length} 个非图片文件`);
+                }
+                focusChatInput();
+                return true;
+            };
+
+            const hasTransferType = (event, type) => {
+                const transfer = event && event.dataTransfer;
+                if (!transfer) return false;
+                try {
+                    return Array.from(transfer.types || []).includes(type);
+                } catch (error) {
+                    return false;
+                }
+            };
+
+            const isGalleryTransfer = (event) => (
+                hasTransferType(event, 'application/x-media-tester-image') || hasTransferType(event, 'application/x-media-tester-url')
+            );
+
+            const parseGalleryTransfer = (transfer) => {
+                if (!transfer) return null;
+                const raw = transfer.getData('application/x-media-tester-image');
+                if (raw) {
+                    try {
+                        const data = JSON.parse(raw);
+                        if (data && typeof data === 'object' && (data.url || data.taskId)) return data;
+                    } catch (error) { /* fall through to url */ }
+                }
+                const url = String(transfer.getData('application/x-media-tester-url') || '').trim();
+                return url ? { url } : null;
+            };
+
+            const onPanelDragEnter = (event) => {
+                if (!open.value) return;
+                if (isGalleryTransfer(event) || hasTransferType(event, 'Files')) {
+                    dragActive.value = true;
+                }
+            };
+
+            const onPanelDragOver = (event) => {
+                if (!open.value) return;
+                if (!isGalleryTransfer(event) && !hasTransferType(event, 'Files')) return;
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+                if (!dragActive.value) dragActive.value = true;
+            };
+
+            const onPanelDragLeave = (event) => {
+                if (!dragActive.value) return;
+                const root = panelRoot.value;
+                if (root) {
+                    const rect = root.getBoundingClientRect();
+                    const inside = event.clientX > rect.left && event.clientX < rect.right
+                        && event.clientY > rect.top && event.clientY < rect.bottom;
+                    if (inside) return;
+                }
+                dragActive.value = false;
+            };
+
+            const handleGalleryDrop = async (transfer) => {
+                const item = parseGalleryTransfer(transfer);
+                if (!item) {
+                    showAttachNotice('未识别到图片，请从画廊或预览图重新拖拽');
+                    return;
+                }
+                attachBusy.value = true;
+                try {
+                    const file = await fetchGalleryImageFile(item);
+                    const before = countPendingAttachments();
+                    const accepted = addFilesToChat([file]);
+                    if (accepted && await waitForAttachmentCount(before + 1)) {
+                        // 落在历史 / 设置浮层上时自动回到对话界面，让用户看到刚加入的图片卡片
+                        if (panel.value) panel.value = '';
+                        // 通知画廊预览弹窗：图片已被对话接收，可以关闭预览
+                        window.dispatchEvent(new CustomEvent('mt:chat-image-attached', { detail: { url: item.url || '' } }));
+                    }
+                } catch (error) {
+                    showAttachNotice(`添加图片失败：${error && error.message ? error.message : '无法读取图片'}`);
+                } finally {
+                    attachBusy.value = false;
+                }
+            };
+
+            const onPanelDrop = (event) => {
+                dragActive.value = false;
+                if (!open.value) return;
+                const transfer = event && event.dataTransfer;
+                if (!transfer) return;
+                if (isGalleryTransfer(event)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    handleGalleryDrop(transfer);
+                    return;
+                }
+                if (transfer.files && transfer.files.length) {
+                    // 落在 deep-chat 自带的拖放层上时，原生逻辑已经处理过，避免重复添加
+                    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+                    if (path.some(node => node && node.id === 'drag-and-drop')) return;
+                    event.preventDefault();
+                    addFilesToChat(Array.from(transfer.files));
+                }
+            };
+
             // ------------------------------------------------------------------ deep-chat element
             const configureDeepChat = (el) => {
                 el.chatStyle = {
@@ -842,10 +1114,13 @@
             const onKeydown = (event) => {
                 if (event.key === 'Escape' && panel.value) closePanel();
             };
+            // 拖拽在面板外取消 / 结束时，兜底隐藏放置提示
+            const onWindowDragEnd = () => { dragActive.value = false; };
 
             onMounted(async () => {
                 window.addEventListener('mt:config-saved', onConfigSaved);
                 window.addEventListener('keydown', onKeydown);
+                window.addEventListener('dragend', onWindowDragEnd);
                 await nextTick();
                 initDeepChat();
                 loadModels();
@@ -859,6 +1134,11 @@
             onBeforeUnmount(() => {
                 window.removeEventListener('mt:config-saved', onConfigSaved);
                 window.removeEventListener('keydown', onKeydown);
+                window.removeEventListener('dragend', onWindowDragEnd);
+                if (attachNoticeTimer) {
+                    clearTimeout(attachNoticeTimer);
+                    attachNoticeTimer = null;
+                }
                 if (currentAbort) {
                     try { currentAbort.abort(); } catch (error) { /* ignore */ }
                 }
@@ -870,6 +1150,8 @@
                 selectedModel, modelOptions, hasModels, modelErrors, currentTitle,
                 conversations, currentId, currentConversation,
                 streaming, statusText, footerInfo, chatEl,
+                panelRoot, dragActive, attachBusy, attachNotice,
+                onPanelDragEnter, onPanelDragOver, onPanelDragLeave, onPanelDrop,
                 memories, newMemory, settingsForm, settingsLoaded, settingsSaving, settingsMessage,
                 formatTokens,
                 expand, collapse, togglePanel, closePanel, openSystemConfig,
@@ -879,8 +1161,10 @@
             };
         },
         template: `
-            <aside class="glass-panel relative z-20 flex shrink-0 flex-col overflow-hidden border-y-0 border-r-0 shadow-[4px_0_24px_rgba(0,0,0,0.2)] transition-all duration-200"
-                   :class="open ? 'w-[400px] xl:w-[430px] max-[1180px]:fixed max-[1180px]:bottom-0 max-[1180px]:right-0 max-[1180px]:top-14 max-[1180px]:z-30 max-[1180px]:shadow-[-20px_0_60px_rgba(0,0,0,0.45)]' : 'w-11'">
+            <aside ref="panelRoot"
+                   class="glass-panel relative z-20 flex shrink-0 flex-col overflow-hidden border-y-0 border-r-0 shadow-[4px_0_24px_rgba(0,0,0,0.2)] transition-all duration-200"
+                   :class="open ? 'w-[400px] xl:w-[430px] max-[1180px]:fixed max-[1180px]:bottom-0 max-[1180px]:right-0 max-[1180px]:top-14 max-[1180px]:z-30 max-[1180px]:shadow-[-20px_0_60px_rgba(0,0,0,0.45)]' : 'w-11'"
+                   @dragenter="onPanelDragEnter" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
                 <button v-show="!open" type="button" @click="expand"
                         class="flex h-full w-full flex-col items-center gap-3 py-4 text-indigo-300 transition hover:bg-white/5 hover:text-indigo-100"
                         title="展开 AI 对话">
@@ -1026,6 +1310,21 @@
                                 <span v-if="settingsMessage" class="text-[11px] text-gray-400">{{ settingsMessage }}</span>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- 拖拽图片到对话时的放置提示 -->
+                <div v-if="dragActive" class="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-400/80 bg-indigo-950/85 px-6 text-center shadow-[inset_0_0_60px_rgba(79,70,229,0.25)] backdrop-blur-sm">
+                    <svg class="h-8 w-8 text-indigo-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    <p class="text-sm font-semibold text-indigo-50">松开鼠标，把图片加入对话</p>
+                    <p class="text-[11px] leading-relaxed text-indigo-200/80">图片会显示在输入框上方，可继续输入文字后一起发送</p>
+                </div>
+
+                <!-- 图片读取 / 错误提示 -->
+                <div v-if="open && (attachBusy || attachNotice)" class="pointer-events-none absolute inset-x-4 bottom-24 z-40 flex justify-center">
+                    <div class="max-w-full truncate rounded-lg border px-3 py-1.5 text-[11px] shadow-xl backdrop-blur-md"
+                         :class="attachBusy ? 'border-indigo-300/25 bg-indigo-950/90 text-indigo-100' : 'border-amber-300/25 bg-amber-950/90 text-amber-100'">
+                        {{ attachBusy ? '正在读取图片并添加到对话…' : attachNotice }}
                     </div>
                 </div>
             </aside>

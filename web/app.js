@@ -4082,7 +4082,7 @@ const app = createApp({
         };
 
         const onResultDragStart = (event, item) => {
-            if (item.status !== 'completed' || item.type !== 'image' || !item.url) {
+            if (!item || item.status !== 'completed' || item.type !== 'image' || !item.url) {
                 event.preventDefault();
                 return;
             }
@@ -4090,9 +4090,41 @@ const app = createApp({
             event.dataTransfer.setData('text/plain', item.url);
             event.dataTransfer.setData('application/x-media-tester-url', item.url);
             event.dataTransfer.setData('application/x-media-tester-image', JSON.stringify({
+                taskId: item.taskId || item.id || '',
                 url: item.url, thumbnailUrl: item.thumbnailUrl || item.thumbnail_url,
-                name: item.filename || item.model,
+                name: item.filename || item.name || item.model || 'gallery-image.png',
             }));
+        };
+
+        // 预览弹窗中的大图：拖拽时先把弹窗变透明（保持 DOM 不删除，避免浏览器中断拖拽），
+        // 露出右侧对话框供放置；添加成功则关闭预览，取消则恢复预览。
+        const previewDragOut = ref(false);
+        let previewDragItem = null;
+        let previewDragAccepted = false;
+
+        const onChatImageAttached = () => {
+            previewDragAccepted = true;
+        };
+
+        const onPreviewImageDragStart = (event, item) => {
+            if (!item || selectedResult.value?.type !== 'image' || previewImageScale.value > 1) return;
+            onResultDragStart(event, item);
+            if (event.defaultPrevented) return;
+            previewDragItem = item;
+            previewDragAccepted = false;
+            previewDragOut.value = true;
+        };
+
+        const onPreviewImageDragEnd = () => {
+            const item = previewDragItem;
+            if (!item) return;
+            previewDragItem = null;
+            previewDragOut.value = false;
+            const accepted = previewDragAccepted;
+            previewDragAccepted = false;
+            if (accepted && selectedResult.value && selectedResult.value.id === item.id) {
+                closePreview();
+            }
         };
 
         const onReferenceDrop = (event, targetName) => {
@@ -4190,7 +4222,12 @@ const app = createApp({
             }
         };
 
+        onMounted(() => {
+            window.addEventListener('mt:chat-image-attached', onChatImageAttached);
+        });
+
         onBeforeUnmount(() => {
+            window.removeEventListener('mt:chat-image-attached', onChatImageAttached);
             referenceControllers.forEach(controller => controller.abort());
             Object.values(referenceImages).flat().forEach(item => {
                 if (item.localPreview) URL.revokeObjectURL(item.localPreview);
@@ -4634,6 +4671,7 @@ const app = createApp({
             onVideoReferenceFilesChange, onAudioReferenceFilesChange,
             removeVideoReferenceFile, removeAudioReferenceFile,
             onResultDragStart, onReferenceDrop,
+            previewDragOut, onPreviewImageDragStart, onPreviewImageDragEnd, previewImageScale,
             referenceImages, addReferenceFiles, addReferenceUrls, removeReference, importReference,
             results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, selectedResult, previewImageStyle, showLogs, showSystemConfig,
             openPreview, closePreview, toggleLogs, closeLogs, openSystemConfig, closeSystemConfig, saveSystemConfig, refreshTaskList, setGalleryFilter,
