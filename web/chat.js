@@ -84,6 +84,9 @@
             padding: 0 6px !important;
             box-sizing: border-box !important;
         }
+        #file-attachment-container:has(.gallery-ref) { display: block !important; }
+        #file-attachment-container:not(:has(.file-attachment)) { display: none !important; }
+        .gallery-ref .remove-file-attachment-button { padding: 0; font: inherit; }
         .file-attachment {
             background-color: rgba(255, 255, 255, 0.1) !important;
             border: 1px solid rgba(255, 255, 255, 0.18) !important;
@@ -188,6 +191,35 @@
             const panelRoot = ref(null);
             const dragActive = ref(false);
             const galleryRefs = ref([]);
+            // Deep Chat clears its own attachment DOM on submit. Keep gallery IDs in Vue,
+            // and render only their thumbnails using the same classes as local attachments.
+            const syncGalleryCards = () => {
+                const el = chatEl.value;
+                const tray = el?.shadowRoot?.querySelector('#file-attachment-container');
+                if (!tray) return;
+                tray.querySelectorAll('.gallery-ref').forEach(node => node.remove());
+                const fragment = document.createDocumentFragment();
+                galleryRefs.value.forEach((item, i) => {
+                    const card = document.createElement('div');
+                    card.className = 'file-attachment gallery-ref';
+                    const image = new Image();
+                    image.className = 'image-attachment';
+                    image.draggable = false;
+                    image.alt = `图${i+1}`;
+                    if (item.thumbnailUrl) image.src = item.thumbnailUrl;
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'remove-file-attachment-button';
+                    remove.setAttribute('aria-label', `移除画廊图片 ${i+1}`);
+                    remove.innerHTML = '<span class="x-icon">×</span>';
+                    remove.onclick = () => galleryRefs.value.splice(i, 1);
+                    card.append(image, remove);
+                    fragment.append(card);
+                });
+                tray.prepend(fragment);
+                el._validationHandler?.();
+            };
+            watch(galleryRefs, syncGalleryCards, { deep: true, flush: 'post' });
             watch(currentId, (id, previous) => {
                 if (previous || !streaming.value) galleryRefs.value = [];
             });
@@ -724,6 +756,7 @@
                     }
                 } finally {
                     if (currentAbort === controller) currentAbort = null;
+                    if (galleryRefs.value.length) syncGalleryCards();
                     streaming.value = false;
                     // 同步最新的消息列表，收起再展开 / 切换会话后可完整回放（含已停止 / 出错的那条）
                     refreshLoadedMessages();
@@ -847,7 +880,7 @@
             const countPendingAttachments = () => {
                 const el = chatEl.value;
                 const container = el && el.shadowRoot ? el.shadowRoot.querySelector('#file-attachment-container') : null;
-                return container ? container.querySelectorAll('.file-attachment').length : 0;
+                return container ? container.querySelectorAll('.file-attachment:not(.gallery-ref)').length : 0;
             };
 
 
@@ -973,6 +1006,7 @@
 
             // ------------------------------------------------------------------ deep-chat element
             const configureDeepChat = (el) => {
+                el.validateInput = (text, files) => Boolean(text?.trim() || files?.length || galleryRefs.value.length);
                 el.chatStyle = {
                     backgroundColor: 'transparent',
                     border: 'none',
@@ -1053,9 +1087,23 @@
                     deepChatConfigured = true;
                 }
                 await waitForChatRender();
+                syncGalleryCards();
                 if (!chatDisposed && el.shadowRoot && copyRoot !== el.shadowRoot) {
                     if (disposeCopyBlocks) disposeCopyBlocks();
                     copyRoot = el.shadowRoot;
+                    // Deep Chat has no local File to submit for a gallery-only message.
+                    const sendReference = event => {
+                        if (!galleryRefs.value.length || streaming.value || countPendingAttachments()) return;
+                        if (event.type === 'click' && !event.target.closest('.submit-button, #submit-button')) return;
+                        if (event.type === 'keydown' && (event.key !== 'Enter' || event.shiftKey || event.isComposing || !event.target.isContentEditable)) return;
+                        const input = el.shadowRoot.querySelector('[contenteditable="true"]');
+                        if (!input || (input.textContent.trim() && !input.classList.contains('input-placeholder'))) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        el.submitUserMessage({text:'请查看这些图片'});
+                    };
+                    copyRoot.addEventListener('click', sendReference, true);
+                    copyRoot.addEventListener('keydown', sendReference, true);
                     disposeCopyBlocks = window.MediaTesterCopyBlocks.install(copyRoot);
                 }
             };
@@ -1154,8 +1202,7 @@
                 conversations, currentId, currentConversation,
                 tray, mode, api,
                 streaming, statusText, footerInfo, chatEl,
-                panelRoot, dragActive, galleryRefs, attachNotice,
-                sendGalleryOnly: () => chatEl.value?.submitUserMessage({text:'请查看这些图片'}),
+                panelRoot, dragActive, attachNotice,
                 onPanelDragEnter, onPanelDragOver, onPanelDragLeave, onPanelDrop,
                 memories, newMemory, settingsForm, settingsLoaded, settingsSaving, settingsMessage,
                 formatTokens,
@@ -1198,13 +1245,6 @@
 
                     <creation-tray ref="tray" :cid="currentId" :api="api" :prefs="prefs" v-model="mode" :streaming="streaming"
                         @submitted="$emit('submitted')"></creation-tray>
-                    <div v-if="galleryRefs.length" class="gallery-refs flex shrink-0 items-center gap-2 overflow-x-auto border-b border-white/10 p-2">
-                        <button v-for="(item,i) in galleryRefs" :key="item.taskId" @click="galleryRefs.splice(i,1)" :aria-label="'移除画廊图片 '+(i+1)" class="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-slate-800">
-                            <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" class="h-full w-full object-contain" :alt="'图'+(i+1)">
-                            <span v-else>图{{i+1}}</span><span class="absolute right-0 top-0 rounded-bl-lg bg-black/75 px-1.5 text-sm text-white">×</span>
-                        </button>
-                        <button type="button" :disabled="streaming" class="ml-auto shrink-0 rounded-lg bg-indigo-500/20 px-2 py-2 text-xs text-indigo-200" @click="sendGalleryOnly">只发图片</button>
-                    </div>
                     <div class="relative min-h-0 flex-1">
                         <deep-chat ref="chatEl" class="block h-full w-full"></deep-chat>
 
