@@ -525,7 +525,7 @@
                                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                 </button>
                             </div>
-                            <div class="flex-1 overflow-auto p-5">
+                            <div class="relative flex-1 overflow-auto p-5" @touchstart.capture.passive="beginSwipe" @touchend.capture.passive="finishSwipe" @touchcancel.capture.passive="finishSwipe">
                                 <div v-if="selectedResult.status === 'error' || selectedResult.status === 'failed'" class="space-y-4">
                                     <div class="rounded-2xl border border-red-400/20 bg-red-950/30 p-4 text-red-100">
                                         <p class="mb-2 text-sm font-semibold text-red-200">任务报错</p>
@@ -552,11 +552,18 @@
                                     </div>
                                 </div>
                                 <div v-else-if="selectedResult.type === 'image'" @wheel.prevent="onPreviewImageWheel" @pointerdown="startPreviewImageDrag" @pointermove="movePreviewImageDrag" @pointerup="endPreviewImageDrag" @pointercancel="endPreviewImageDrag" class="flex max-h-[68vh] min-h-[260px] touch-none items-center justify-center overflow-auto rounded-2xl">
-                                    <img :src="selectedResult.url" :style="previewImageStyle" :draggable="previewImageScale <= 1" @dragstart="onPreviewImageDragStart($event, selectedResult)" @dragend="onPreviewImageDragEnd" class="mx-auto max-h-[68vh] max-w-full rounded-2xl border border-white/10 object-contain shadow-2xl">
+                                    <img :key="selectedResult.id" :src="selectedResult.url" :style="previewImageStyle" :draggable="!mobile && previewImageScale <= 1" @dragstart="onPreviewImageDragStart($event, selectedResult)" @dragend="onPreviewImageDragEnd" class="mx-auto max-h-[68vh] max-w-full rounded-2xl border border-white/10 object-contain shadow-2xl">
                                 </div>
-                                <video v-else controls autoplay playsinline class="mx-auto max-h-[68vh] w-full rounded-2xl border border-white/10 bg-black shadow-2xl">
+                                <video v-else :key="selectedResult.id" controls autoplay playsinline class="mx-auto max-h-[68vh] w-full touch-pan-y rounded-2xl border border-white/10 bg-black shadow-2xl">
                                     <source :src="selectedResult.url" type="video/mp4">
                                 </video>
+                                <template v-if="!mobile && previewIndex >= 0">
+                                    <button v-for="dir in [-1,1]" :key="dir" type="button" :aria-label="dir < 0 ? '上一个作品' : '下一个作品'" :disabled="!canNavigate(dir)" @click.stop="navigatePreview(dir)"
+                                        :class="dir < 0 ? 'left-7' : 'right-7'" class="preview-arrow absolute top-1/2 z-10 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/60 text-white shadow-lg transition hover:bg-indigo-600 focus-visible:ring-2 disabled:cursor-default disabled:opacity-25 disabled:hover:bg-black/60">
+                                        <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path :d="dir < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'"></path></svg>
+                                    </button>
+                                </template>
+                                <span v-if="previewLoading || previewNotice" role="status" class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-full bg-black/75 px-4 py-2 text-sm text-white">{{previewLoading ? '正在加载…' : previewNotice}}</span>
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-5 py-4">
                                 <p class="line-clamp-2 max-w-3xl text-sm text-gray-400">{{ selectedResult.prompt }}</p>
@@ -707,6 +714,7 @@
     </div>
 
     <style>
+        #app > main > section:has(.preview-modal:not(.pointer-events-none)) { z-index: 40; }
         .fade-enter-active, .fade-leave-active { transition: opacity 0.4s ease; }
         .fade-enter-from, .fade-leave-to { opacity: 0; }
         @keyframes shimmer { 100% { transform: translateX(100%); } }
@@ -716,6 +724,6 @@
     <link rel="stylesheet" href="/static/creations.css?v=1">
     <script src="/static/creations.js?v=4"></script>
     <script src="/static/chat.js?v=20261230-gallery"></script>
-    <script src="/static/app.js?v=20261230-gallery"></script>
+    <script src="/static/app.js?v=20261230-preview-nav"></script>
 </body>
 </html>

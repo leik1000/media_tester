@@ -4460,7 +4460,67 @@ const app = createApp({
         };
 
         const touches = new Map();
+        let swipeStart = null;
+        const previewItems = computed(() => paginatedResults.value.filter(item =>
+            item.status === 'completed' && item.url && ['image', 'video'].includes(item.type)));
+        const previewIndex = computed(() => previewItems.value.findIndex(item => item.id === selectedResult.value?.id));
+        const previewLoading = ref(false);
+        const previewNotice = ref('');
+        const canNavigate = direction => {
+            const i = previewIndex.value;
+            return i >= 0 && !previewLoading.value && (direction < 0 ? i > 0 :
+                i + 1 < previewItems.value.length || currentPage.value < totalPages.value);
+        };
+        const navigatePreview = async direction => {
+            if (!canNavigate(direction)) return;
+            const origin = selectedResult.value;
+            previewNotice.value = '';
+            try {
+                while (direction > 0 && previewIndex.value + 1 >= previewItems.value.length && currentPage.value < totalPages.value) {
+                    previewLoading.value = true;
+                    const page = currentPage.value;
+                    if (galleryLoading.value) {
+                        await new Promise(resolve => {
+                            const stop = watch(galleryLoading, loading => {
+                                if (!loading) { stop(); resolve(); }
+                            });
+                        });
+                    } else await nextPage();
+                    if (selectedResult.value !== origin || previewIndex.value < 0) return;
+                    if (galleryError.value) {
+                        previewNotice.value = '加载失败，请重试';
+                        return;
+                    }
+                    if (page === currentPage.value && !galleryLoading.value) break;
+                }
+                const target = previewItems.value[previewIndex.value + direction];
+                if (target && selectedResult.value === origin) openPreview(target);
+            } finally {
+                previewLoading.value = false;
+            }
+        };
+        const beginSwipe = event => {
+            swipeStart = null;
+            if (event.touches.length !== 1 || previewImageScale.value > 1 || previewIndex.value < 0) return;
+            const touch = event.touches[0];
+            const video = event.target.closest('video');
+            if (video && touch.clientY > video.getBoundingClientRect().bottom - 64) return;
+            swipeStart = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
+        };
+        const finishSwipe = event => {
+            const start = swipeStart;
+            swipeStart = null;
+            if (!start || event.type === 'touchcancel' || event.touches.length || previewImageScale.value > 1) return;
+            const touch = event.changedTouches[0];
+            if (touch.identifier !== start.id) return;
+            const dx = touch.clientX - start.x;
+            if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.5 * Math.abs(touch.clientY - start.y)) {
+                navigatePreview(dx < 0 ? 1 : -1);
+            }
+        };
         const resetPreviewImageTransform = () => {
+            swipeStart = null;
+            previewNotice.value = '';
             touches.clear();
             previewImageScale.value = 1;
             previewImagePan.x = 0;
@@ -4940,6 +5000,7 @@ const app = createApp({
             referenceImages, addReferenceFiles, addReferenceUrls, removeReference, importReference,
             results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, galleryFilters, galleryLoading, galleryError, galleryEmptyText, submissionError, taskActionError, endingTasks, endTaskTracking, isActiveTask, selectedResult, previewImageStyle, showLogs, showSystemConfig,
             openPreview, closePreview, toggleLogs, closeLogs, openSystemConfig, closeSystemConfig, saveSystemConfig, refreshTaskList, setGalleryFilter,
+            beginSwipe, finishSwipe, navigatePreview, canNavigate, previewIndex, previewLoading, previewNotice,
             onPreviewImageWheel, startPreviewImageDrag, movePreviewImageDrag, endPreviewImageDrag,
             logout, updateAuth,
             nextPage, waterfall, galleryGrid, visibleCards, updateWindow, measureFallback,
