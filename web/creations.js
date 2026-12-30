@@ -7,6 +7,8 @@ window.CreationTray = {
         const cards = ref([]), assets = ref({}), models = ref({image: [], video: []});
         const selected = ref(''), panel = ref(''), busy = ref(false), error = ref('');
         const card = computed(() => cards.value.find(c => c.id === selected.value) || cards.value.at(-1));
+        const choosingReferences = ref(false);
+        watch(() => card.value?.id, () => { choosingReferences.value = false; });
         const batch = computed(() => cards.value.filter(c => c.batch === card.value?.batch && c.status === 'draft'));
         const path = id => `/api/chat/conversations/${encodeURIComponent(id)}/creations`;
         let serial = 0;
@@ -94,7 +96,7 @@ window.CreationTray = {
             if (list.includes(label)) list.splice(list.indexOf(label), 1); else list.push(label);
             if (card.value.kind === 'video') { p.frames = list.length > 0 && list.length <= 2; reset(); }
         };
-        return {card, cards, batch, confirmBatch, assets, selected, panel, busy, error, models, catalog, fields, toggle, reset, reference,
+        return {card, cards, batch, confirmBatch, assets, choosingReferences, selected, panel, busy, error, models, catalog, fields, toggle, reset, reference,
             names:{aspect_ratio:'比例', duration:'时长（秒）', resolution:'分辨率', quality:'质量', image_size:'尺寸'}};
     },
     template: `
@@ -138,8 +140,13 @@ window.CreationTray = {
                 <label v-if="card.kind==='video' && card.params.references.length"><select v-model="card.params.frames" @change="reset"><option :value="true">首帧 / 首尾帧（按顺序）</option><option :value="false">普通参考图</option></select></label>
             </template>
             <template v-if="!card || card.status==='draft'">
-                <small v-if="Object.keys(assets).length">{{card ? '点选参考图：'+(card.params.references.join(' → ') || '未选') : '可在对话中引用以下编号'}}</small>
-                <div v-if="Object.keys(assets).length" class="ct-assets"><button v-for="(url,label) in assets" :aria-pressed="card?.params.references.includes(label)" @click="card && reference(label)"><img loading="lazy" :src="url">{{label}}</button></div>
+                <small>本次生成参考图：{{card.params.references.length ? card.params.references.length+' 张（按下列顺序）' : '无'}}</small>
+                <div v-if="card.params.references.length" class="ct-assets"><button v-for="label in card.params.references" :key="label" aria-pressed="true" :aria-label="'移除参考图 '+label" @click="reference(label)"><img v-if="assets[label]" loading="lazy" :src="assets[label]">{{label}} ×</button></div>
+                <button v-if="Object.keys(assets).length" :aria-expanded="choosingReferences" @click="choosingReferences=!choosingReferences">{{choosingReferences ? '收起可选图片' : '更换参考图'}}</button>
+                <template v-if="choosingReferences">
+                    <small>会话中的可选图片，只有选中的图片才会用于本次生成。</small>
+                    <div class="ct-assets"><button v-for="(url,label) in assets" :key="label" :aria-pressed="card.params.references.includes(label)" @click="reference(label)"><img loading="lazy" :src="url">{{label}}{{card.params.references.includes(label) ? ' · 已选' : ''}}</button></div>
+                </template>
             </template>
             <button class="ct-primary" :disabled="busy || modelValue==='off' || !card.params.prompt.trim()" @click="confirmBatch([card])">{{busy?'提交中…':modelValue==='off'?'请切换创作模式':'确认生成'}}</button>
         </div>
