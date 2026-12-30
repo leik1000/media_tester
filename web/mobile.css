@@ -24,10 +24,6 @@
         transform: none;
         -webkit-user-drag: none;
     }
-    #app .gallery-grid .aspect-video > .rounded-full { background-color: #080e20d9; }
-    #app .gallery-grid .aspect-video > .rounded-full.text-emerald-200 { background-color: #064535eb; }
-    #app .gallery-grid .aspect-video > .rounded-full.text-red-200 { background-color: #681d2deb; }
-    #app .gallery-grid .aspect-video > .rounded-full.text-indigo-200 { background-color: #312e81eb; }
     #app .gallery-grid [class*='animate-'] { animation: none; transform: none; }
     #app {
         position: fixed; inset: var(--screen-top, 0px) 0 auto;
@@ -40,7 +36,7 @@
     #app > header h1 { font-size: 16px; gap: 6px; white-space: nowrap; }
     #app > header > div { gap: 4px; }
     #app > header button { margin: 0; padding: 0 8px; font-size: 13px; }
-    #app > header .tab-btn, #app > header button svg, #app .desktop-meta,
+    #app > header .tab-btn, #app > header button svg,
     #app:has(.preview-modal) > header, #app:has(.preview-modal) .mobile-nav,
     #app > main:not([data-page='generate']) > aside:not(.chat-panel),
     #app > main:not([data-page='gallery']) > section,
@@ -81,12 +77,12 @@
     #app .gallery-scroll > div:first-child > div > button:last-child { position: absolute; top: 0; right: 0; }
     #app .filters { flex-wrap: nowrap; overflow-x: auto; width: 100%; border-radius: 12px; }
     #app .filters button { flex: 1 0 auto; padding: 0 9px; white-space: nowrap; font-size: 15px; }
-    #app .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #app .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; align-items: start; }
+    #app .gallery-grid > .group { border-radius: 8px; }
     #app .gallery-grid .aspect-video { aspect-ratio: 1; }
-    #app .gallery-grid button { width: 100%; font-size: 14px; }
-    #app .card-info { flex-direction: column; gap: 3px; margin-bottom: 4px; font-size: 13px; color: #c4cee1; }
-    #app .card-info strong { font-size: 14px; color: white; overflow-wrap: anywhere; }
-    #app .card-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #app .gallery-grid .aspect-video > .p-4 { padding: 5px; overflow-wrap: anywhere; }
+    #app .gallery-grid .aspect-video > .p-4 > :first-child { height: 26px; margin-bottom: 4px; }
+    #app .gallery-grid button { width: 100%; font-size: 13px; margin-top: 0; padding-inline: 2px; }
     #app .pager { margin-top: 18px; gap: 20px; }
     #app .pager button { background: #ffffff10; }
     #app .pager :disabled { opacity: .45; }
@@ -104,12 +100,8 @@
     #app > .fixed form { max-height: 100%; }
 }
 @media (max-width: 350px) {
-    #app .gallery-grid { grid-template-columns: 1fr; }
     #app > header h1 svg { display: none; }
     #app > header button { padding-inline: 5px; }
-}
-@media (min-width: 680px) and (max-width: 1023px) {
-    #app .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-height: 500px) and (max-width: 1023px) {
     #app .mobile-nav button { flex-direction: row; gap: 6px; }

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <link rel="stylesheet" href="/static/mobile.css?v=20261230-scroll2">
+    <link rel="stylesheet" href="/static/mobile.css?v=20261230-grid3">
     <title>媒体测试工具</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -487,11 +487,11 @@
                                     </div>
                                     <p class="text-xs font-medium text-indigo-200">{{ item.status === 'starting' ? '启动中...' : '生成中...' }}</p>
                                 </div>
-                                <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-80"></div>
-                                <div class="absolute left-2 top-2 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur-md">
+                                <div v-if="!mobile" class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-80"></div>
+                                <div v-if="!mobile" class="absolute left-2 top-2 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur-md">
                                     {{ item.type === 'image' ? '图片' : '视频' }}
                                 </div>
-                                <div class="absolute right-2 top-2 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide backdrop-blur-md" :class="item.status === 'completed' ? 'border-emerald-300/20 bg-emerald-500/15 text-emerald-200' : (item.status === 'error' || item.status === 'failed' ? 'border-red-300/20 bg-red-500/15 text-red-200' : 'border-indigo-300/20 bg-indigo-500/15 text-indigo-200')">
+                                <div v-if="!mobile" class="absolute right-2 top-2 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide backdrop-blur-md" :class="item.status === 'completed' ? 'border-emerald-300/20 bg-emerald-500/15 text-emerald-200' : (item.status === 'error' || item.status === 'failed' ? 'border-red-300/20 bg-red-500/15 text-red-200' : 'border-indigo-300/20 bg-indigo-500/15 text-indigo-200')">
                                     {{ item.status === 'completed' ? '完成' : (item.status === 'error' || item.status === 'failed' ? '失败' : '生成中') }}
                                 </div>
                                 <div v-if="item.status === 'completed' && item.type === 'video'" class="absolute inset-0 flex items-center justify-center">
@@ -499,17 +499,16 @@
                                         <svg class="ml-1 h-6 w-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"></path></svg>
                                     </div>
                                 </div>
-                                <div class="desktop-meta absolute bottom-2 left-2 right-24">
+                                <div v-if="!mobile" class="absolute bottom-2 left-2 right-24">
                                     <p class="truncate text-xs font-semibold text-white">{{ item.model }}</p>
                                     <p class="mt-0.5 truncate text-[11px] text-gray-300">{{ item.meta }}</p>
                                 </div>
-                                <div v-if="formatTaskDuration(item)" class="absolute bottom-2 right-2 rounded-md border border-white/10 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-gray-100 shadow-lg backdrop-blur-md">
+                                <div v-if="!mobile && formatTaskDuration(item)" class="absolute bottom-2 right-2 rounded-md border border-white/10 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-gray-100 shadow-lg backdrop-blur-md">
                                     {{ formatTaskDuration(item) }}
                                 </div>
                             </div>
-                            <div class="p-2.5">
-                                <div class="mobile-only card-info"><strong>{{ item.model }}</strong><span>{{ item.meta }}</span></div>
-                                <p class="truncate text-[11px] text-gray-500">{{ item.createdAt }}</p>
+                            <div v-if="!mobile || isActiveTask(item)" :class="mobile ? 'px-1 pb-1' : 'p-2.5'">
+                                <p v-if="!mobile" class="truncate text-[11px] text-gray-500">{{ item.createdAt }}</p>
                                 <button v-if="isActiveTask(item)" type="button" @click.stop="endTaskTracking(item)" :disabled="item.status === 'starting' && !item.taskId || endingTasks.has(item.taskId || item.id)" title="结束本地跟踪，不代表上游任务已取消或停止计费；记录保留在报错中。" class="mt-2 rounded border border-red-300/20 px-2 py-1 text-[11px] text-red-200 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-40">{{ endingTasks.has(item.taskId || item.id) ? '正在结束…' : '结束跟踪' }}</button>
                             </div>
                         </div>
