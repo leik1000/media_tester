@@ -613,19 +613,35 @@ def db_get_task(task_id: str, include_detail: bool = True) -> dict[str, Any] | N
     return task
 
 
-def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all") -> dict[str, Any]:
+def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all", gallery_filter: str = "all") -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = min(100, max(1, int(page_size or 25)))
-    offset = (page - 1) * page_size
     task_type = str(task_type or "all").strip().lower()
-    where = ""
+    gallery_filter = str(gallery_filter or "all").strip().lower()
+    if gallery_filter not in {"all", "assets", "image", "video", "errors"}:
+        gallery_filter = "all"
+    conditions = []
     params: list[Any] = []
     if task_type in {"image", "video"}:
-        where = "WHERE type = ?"
+        conditions.append("type = ?")
         params.append(task_type)
+    if gallery_filter in {"assets", "image", "video"}:
+        conditions.extend(["status = 'completed'", "TRIM(COALESCE(local_url, '')) <> ''", "type IN ('image', 'video')"])
+        if gallery_filter in {"image", "video"}:
+            conditions.append("type = ?")
+            params.append(gallery_filter)
+    elif gallery_filter == "errors":
+        conditions.append("status IN ('failed', 'error')")
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
     with config_connection() as conn:
         conn.row_factory = sqlite3.Row
         total = int(conn.execute(f"SELECT COUNT(*) FROM media_tasks {where}", params).fetchone()[0])
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, total_pages)
+        offset = (page - 1) * page_size
+        active_tasks = [dict(row) for row in conn.execute(
+            "SELECT id, type, status FROM media_tasks WHERE status IN ('pending', 'running')"
+        ).fetchall()]
         # raw can contain megabytes of base64 image data. Exclude detail fields
         # in SQL, rather than reading them and discarding them during serialization.
         rows = conn.execute(
@@ -644,6 +660,8 @@ def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all") ->
         "total": total,
         "total_pages": total_pages,
         "type": task_type if task_type in {"image", "video"} else "all",
+        "filter": gallery_filter,
+        "active_tasks": active_tasks,
     }
 
 
@@ -944,8 +962,9 @@ def list_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     type: str = Query("all"),
+    filter: str = Query("all"),
 ):
-    return db_list_tasks(page, page_size, type)
+    return db_list_tasks(page, page_size, type, filter)
 
 
 @app.get("/api/task/{task_id}/download")
@@ -1026,12 +1045,15 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
         "quality": form_value(form, "quality", image_runner.DEFAULT_OPENAI_QUALITY),
     }
     model = settings["model"]
-    if model == image_runner.NANO_BANANA_2_1_MODEL or model in image_runner.GPT_IMAGE_2_6_MODELS:
+    nano_banana_models = {
+        image_runner.NANO_BANANA_2_1_MODEL: ("Nano Banana 2.1", image_runner.NANO_BANANA_2_1_MAX_REFERENCES),
+        image_runner.NANO_BANANA_3_MODEL: ("Nano Banana 3", image_runner.NANO_BANANA_3_MAX_REFERENCES),
+    }
+    if model in nano_banana_models or model in image_runner.GPT_IMAGE_2_6_MODELS:
         uploads = [item for item in form.getlist("image_file") if str(getattr(item, "filename", "") or "").strip()]
-        if model == image_runner.NANO_BANANA_2_1_MODEL:
-            label = "Nano Banana 2.1"
+        if model in nano_banana_models:
+            label, limit = nano_banana_models[model]
             ratios = image_runner.ASPECT_RATIO_OPTIONS
-            limit = image_runner.NANO_BANANA_2_1_MAX_REFERENCES
         else:
             label = "GPT Image 2.6"
             ratios = image_runner.GPT_IMAGE_RATIOS

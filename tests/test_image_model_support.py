@@ -249,6 +249,31 @@ class ImagePayloadTests(unittest.TestCase):
                     },
                 })
 
+    def test_nano_banana_3_posts_gemini_image_config_and_references(self):
+        model = "gemini-nano-banana-3"
+        ref = "https://media.example.test/reference.png"
+        self.assertIn(model, image_runner.MODEL_OPTIONS)
+        self.assertFalse(image_runner.is_openai_image_model(model))
+        self.assertFalse(image_runner.supports_openai_quality(model))
+        for ratio, size in (("8:1", "1K"), ("auto", "1K"), ("1:8", "4K"), ("16:9", "2K")):
+            with self.subTest(ratio=ratio, size=size):
+                settings = _image_settings(model=model, aspect_ratio=ratio, image_size=size, image_url=[ref])
+                payload = image_runner.build_payload(settings)
+                with patch.object(image_runner.requests, "post", return_value=_Response()) as post:
+                    image_runner.create_image(settings, payload)
+                args, kwargs = post.call_args
+                self.assertEqual(args[0], f"https://api.example.test/v1beta/models/{model}:generateContent")
+                self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-key")
+                self.assertEqual(kwargs["json"], {
+                    "contents": [{"role": "user", "parts": [
+                        {"text": "test prompt"}, {"fileData": {"fileUri": ref, "mimeType": "image/png"}},
+                    ]}],
+                    "generationConfig": {
+                        "responseModalities": ["IMAGE"],
+                        "imageConfig": {"aspectRatio": ratio, "imageSize": size},
+                    },
+                })
+
     def test_seedream_generation_sends_pixel_size(self):
         payload = image_runner.build_payload(
             _image_settings(

@@ -30,6 +30,11 @@ The video panel renders parameters dynamically from a static capability table (`
 `auto`; and up to 14 reference images. Select it in the image tab and enter the
 API key for an upstream server that exposes this model.
 
+`gemini-nano-banana-3` uses the same Gemini `generateContent` request format.
+It supports `1K`, `2K`, and `4K`; the same 14 aspect ratios (including `8:1`
+and `1:8`) plus `auto`; and up to 14 reference images. It has its own saved API
+key field in the image tab.
+
 GPT Image 2.6 models are `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`,
 `gpt-image-2.6-flare-max`, and `gpt-image-2.6-sunburst-max`. Standard models
 offer `low`, `medium`, and `high`; `-max` adds `xhigh` and `max` without

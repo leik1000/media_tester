@@ -76,6 +76,44 @@ class R2ApiTests(unittest.IsolatedAsyncioTestCase):
                 upload.close.assert_awaited_once()
                 self.assertFalse(background.tasks)
 
+    async def test_nano_banana_3_accepts_fourteen_references_and_all_sizes(self):
+        refs = [f"{self.url}?ref={index}" for index in range(14)]
+        for size in ("1K", "2K", "4K"):
+            with self.subTest(size=size):
+                request = SimpleNamespace(form=AsyncMock(return_value=Form(
+                    model="gemini-nano-banana-3", image_url=refs, aspect_ratio="auto", image_size=size,
+                )))
+                background = BackgroundTasks()
+                with patch.object(app.requests, "get", side_effect=AssertionError("R2 reference was downloaded again")):
+                    await app.generate_image(request, background)
+                settings = background.tasks[0].args[1]
+                self.assertEqual(settings["image_size"], size)
+                self.assertEqual(settings["image_url"], refs)
+                self.assertEqual(settings["aspect_ratio"], "auto")
+                payload = app.image_runner.build_payload(settings)
+                self.assertEqual(payload["generationConfig"]["imageConfig"],
+                                 {"aspectRatio": "auto", "imageSize": size})
+                self.assertEqual(payload["contents"][0]["parts"][1]["fileData"]["fileUri"], refs[0])
+
+    async def test_nano_banana_3_rejects_invalid_settings_before_storing_references(self):
+        for changes, message in (({"image_size": "512"}, "1K"), ({"aspect_ratio": "9:21"}, "比例"), ({}, "14 张")):
+            with self.subTest(changes=changes):
+                upload = SimpleNamespace(filename="ref.png", close=AsyncMock())
+                form = Form(model="gemini-nano-banana-3", image_file=[upload],
+                            image_url=[f"{self.url}?ref={index}" for index in range(14)], **changes)
+                request = SimpleNamespace(form=AsyncMock(return_value=form))
+                background = BackgroundTasks()
+                with patch.object(app, "save_uploaded_images", new_callable=AsyncMock) as save, \
+                     patch.object(app, "prepare_reference_urls") as prepare, \
+                     self.assertRaises(HTTPException) as error:
+                    await app.generate_image(request, background)
+                self.assertEqual(error.exception.status_code, 400)
+                self.assertIn(message, error.exception.detail)
+                save.assert_not_awaited()
+                prepare.assert_not_called()
+                upload.close.assert_awaited_once()
+                self.assertFalse(background.tasks)
+
     async def test_video_upload_works_without_app_public_base_url(self):
         upload = SimpleNamespace(filename="reference.mp4", content_type="video/mp4",
                                  file=io.BytesIO(b"video"), close=AsyncMock())

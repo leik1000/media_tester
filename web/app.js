@@ -3279,6 +3279,11 @@ const IMAGE_MODEL_CAPS = {
         sizes: IMAGE_SIZE_OPTIONS,
         maxRefs: 14,
     },
+    'gemini-nano-banana-3': {
+        ratios: GEMINI_EXTENDED_IMAGE_RATIOS,
+        sizes: IMAGE_SIZE_OPTIONS,
+        maxRefs: 14,
+    },
     'gpt-image-2': GPT_IMAGE_CAPS,
     'gpt-image-2.5-flare': GPT_IMAGE_STANDARD_CAPS,
     'gpt-image-2.5-sunburst': GPT_IMAGE_STANDARD_CAPS,
@@ -3319,7 +3324,32 @@ const app = createApp({
         const currentPage = ref(1);
         const totalItems = ref(0);
         const totalPages = ref(1);
-        const galleryFilter = ref('all');
+        const galleryFilters = [
+            { value: 'all', label: '全部' }, { value: 'assets', label: '资产' },
+            { value: 'image', label: '图片' }, { value: 'video', label: '视频' },
+            { value: 'errors', label: '报错' },
+        ];
+        const galleryFilter = ref('assets');
+        try {
+            const saved = localStorage.getItem('media-tester.gallery-filter');
+            if (galleryFilters.some(item => item.value === saved)) galleryFilter.value = saved;
+        } catch (_) {}
+        const galleryLoading = ref(false);
+        const galleryError = ref('');
+        const submissionError = ref('');
+        let galleryRequestId = 0;
+        const trackedTasks = reactive(new Map());
+        const galleryEmptyText = computed(() => ({
+            all: '暂无任务记录', assets: '暂无资产', image: '暂无图片资产',
+            video: '暂无视频资产', errors: '暂无报错记录',
+        }[galleryFilter.value]));
+        const matchesGalleryFilter = (item) => {
+            if (galleryFilter.value === 'all') return true;
+            if (galleryFilter.value === 'errors') return ['failed', 'error'].includes(item.status);
+            return item.status === 'completed' && !!String(item.url || '').trim()
+                && ['image', 'video'].includes(item.type)
+                && (galleryFilter.value === 'assets' || galleryFilter.value === item.type);
+        };
         const pageSize = 20;
         let saveConfigTimer = null;
         const activePolls = new Map();
@@ -3329,9 +3359,9 @@ const app = createApp({
         const referenceControllers = new Map();
 
         const isLoading = computed(() =>
-            results.value.some(item => item.status === 'starting' || item.status === 'running')
+            [...trackedTasks.values()].some(item => ['starting', 'pending', 'running'].includes(item.status))
         );
-        const paginatedResults = computed(() => results.value);
+        const paginatedResults = computed(() => results.value.filter(matchesGalleryFilter));
 
         const countReferenceUrls = (value) => String(value || '')
             .split('\n')
@@ -3371,6 +3401,7 @@ const app = createApp({
             gemini31FlashImageApiKey: '',
             gemini31FlashLiteImageApiKey: '',
             geminiNanoBanana21ApiKey: '',
+            geminiNanoBanana3ApiKey: '',
             videoApiKeys: Object.fromEntries(Object.keys(VIDEO_MODEL_CAPS).map(model => [model, ''])),
             chatProviders: {
                 deepseek: { baseUrl: 'https://api.deepseek.com', apiKey: '', models: '' },
@@ -3767,6 +3798,8 @@ const app = createApp({
             await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
             activePolls.forEach(interval => clearInterval(interval));
             activePolls.clear();
+            trackedTasks.clear();
+            ++galleryRequestId;
             configLoaded.value = false;
             showSystemConfig.value = false;
             results.value = [];
@@ -3823,6 +3856,7 @@ const app = createApp({
             gemini31FlashImageApiKey: config.gemini31FlashImageApiKey,
             gemini31FlashLiteImageApiKey: config.gemini31FlashLiteImageApiKey,
             geminiNanoBanana21ApiKey: config.geminiNanoBanana21ApiKey,
+            geminiNanoBanana3ApiKey: config.geminiNanoBanana3ApiKey,
             videoApiKeys: { ...config.videoApiKeys },
             chatProviders: {
                 deepseek: { ...config.chatProviders.deepseek },
@@ -3931,14 +3965,18 @@ const app = createApp({
 
 
         const loadPersistedTasks = async (page = currentPage.value) => {
+            const requestId = ++galleryRequestId;
+            galleryLoading.value = true;
+            galleryError.value = '';
             try {
                 const params = new URLSearchParams({
                     page: String(page),
                     page_size: String(pageSize),
-                    type: galleryFilter.value,
+                    filter: galleryFilter.value,
                 });
                 const res = await fetch(`/api/tasks?${params.toString()}`);
                 const data = await res.json();
+                if (requestId !== galleryRequestId) return;
                 if (!res.ok) throw new Error(data.message || '加载任务失败');
                 results.value = (data.tasks || []).map(item => ({
                     id: item.id || item.internal_task_id,
@@ -3952,18 +3990,26 @@ const app = createApp({
                 currentPage.value = data.page || page;
                 totalItems.value = data.total || 0;
                 totalPages.value = data.total_pages || 1;
-                if (results.value.length) {
+                if (!isLoading.value && results.value.length) {
                     currentResult.value = results.value[0];
                     currentLogs.value = currentResult.value.logs || [];
-                } else {
+                } else if (!isLoading.value) {
                     currentResult.value = null;
                     currentLogs.value = [];
                 }
-                results.value
-                    .filter(item => (item.status === 'pending' || item.status === 'running') && item.taskId)
-                    .forEach(item => pollTask(item.taskId, item.id));
+                (data.active_tasks || []).forEach(task => {
+                    const existing = [...trackedTasks.values()].find(item => item.taskId === task.id);
+                    const item = existing || results.value.find(item => item.id === task.id)
+                        || { ...task, taskId: task.id, logs: [] };
+                    trackedTasks.set(item.id, item);
+                    pollTask(task.id, item.id);
+                });
             } catch (e) {
+                if (requestId !== galleryRequestId) return;
+                galleryError.value = e.message || '加载任务失败';
                 console.error('加载任务失败', e);
+            } finally {
+                if (requestId === galleryRequestId) galleryLoading.value = false;
             }
         };
 
@@ -3972,7 +4018,12 @@ const app = createApp({
         };
 
         const setGalleryFilter = async (filter) => {
+            if (!galleryFilters.some(item => item.value === filter)) return;
             galleryFilter.value = filter;
+            try { localStorage.setItem('media-tester.gallery-filter', filter); } catch (_) {}
+            results.value = [];
+            totalItems.value = 0;
+            totalPages.value = 1;
             currentPage.value = 1;
             await loadPersistedTasks(1);
         };
@@ -4030,6 +4081,7 @@ const app = createApp({
                 'gemini-3.1-flash-image-preview': config.gemini31FlashImageApiKey,
                 'gemini-3.1-flash-lite-image': config.gemini31FlashLiteImageApiKey,
                 'gemini-nano-banana-2.1': config.geminiNanoBanana21ApiKey,
+                'gemini-nano-banana-3': config.geminiNanoBanana3ApiKey,
             };
             return keyByModel[model] || '';
         };
@@ -4236,6 +4288,7 @@ const app = createApp({
         });
 
         const createPlaceholder = (item) => {
+            submissionError.value = '';
             const startedAtMs = Date.now();
             const result = {
                 id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -4249,17 +4302,19 @@ const app = createApp({
                 finishedAtMs: null,
                 ...item,
             };
-            results.value.unshift(result);
-            currentPage.value = 1;
+            trackedTasks.set(result.id, result);
+            if (galleryFilter.value === 'all' && currentPage.value === 1) results.value.unshift(result);
             currentResult.value = result;
             currentLogs.value = result.logs;
             return result;
         };
 
         const updateResult = (id, patch) => {
-            const item = results.value.find(result => result.id === id);
+            const item = trackedTasks.get(id) || results.value.find(result => result.id === id);
             if (!item) return null;
             Object.assign(item, patch);
+            const visible = results.value.find(result => result.id === id || result.taskId === item.taskId);
+            if (visible && visible !== item) Object.assign(visible, patch);
             if (currentResult.value?.id === id) {
                 currentResult.value = item;
                 currentLogs.value = item.logs || [];
@@ -4432,15 +4487,15 @@ const app = createApp({
                     logs: [...placeholder.logs, `[系统] 后端已接收任务：${data.internal_task_id}。`],
                 });
                 pollTask(data.internal_task_id, placeholder.id);
-                if (galleryFilter.value !== 'all' && galleryFilter.value !== 'image') {
-                    await loadPersistedTasks(currentPage.value);
-                }
+                await loadPersistedTasks(currentPage.value);
             } catch (err) {
                 updateResult(placeholder.id, {
                     status: 'error',
                     error: err.message,
                     logs: [...placeholder.logs, `[错误] ${err.message}`],
                 });
+                submissionError.value = err.message;
+                trackedTasks.delete(placeholder.id);
                 console.error(err);
             } finally {
                 isSubmitting.value = false;
@@ -4579,15 +4634,15 @@ const app = createApp({
                     logs: [...placeholder.logs, `[系统] 后端已接收任务：${data.internal_task_id}。`],
                 });
                 pollTask(data.internal_task_id, placeholder.id);
-                if (galleryFilter.value !== 'all' && galleryFilter.value !== 'video') {
-                    await loadPersistedTasks(currentPage.value);
-                }
+                await loadPersistedTasks(currentPage.value);
             } catch (err) {
                 updateResult(placeholder.id, {
                     status: 'error',
                     error: err.message,
                     logs: [...placeholder.logs, `[错误] ${err.message}`],
                 });
+                submissionError.value = err.message;
+                trackedTasks.delete(placeholder.id);
                 console.error(err);
             } finally {
                 isSubmitting.value = false;
@@ -4602,7 +4657,7 @@ const app = createApp({
                     const data = await res.json();
                     if (!res.ok) throw new Error(data.message || '任务状态查询失败');
 
-                    const item = results.value.find(result => result.id === resultId);
+                    const item = trackedTasks.get(resultId) || results.value.find(result => result.id === resultId);
                     if (!item) {
                         clearInterval(pollInterval);
                         activePolls.delete(taskId);
@@ -4638,7 +4693,7 @@ const app = createApp({
                     if (data.status === 'completed' || data.status === 'failed' || data.status === 'error') {
                         clearInterval(pollInterval);
                         activePolls.delete(taskId);
-                        const finalItem = results.value.find(result => result.id === resultId);
+                        const finalItem = item;
                         if (finalItem && finalItem.status === 'completed') {
                             finalItem.logs = [...(finalItem.logs || []), `[系统] ${finalItem.type === 'image' ? '图片' : '视频'}已完成。`];
                         }
@@ -4649,6 +4704,8 @@ const app = createApp({
                             currentLogs.value = finalItem?.logs || [];
                             scrollLogs();
                         }
+                        trackedTasks.delete(resultId);
+                        await loadPersistedTasks(currentPage.value);
                     }
                 } catch (e) {
                     console.error('轮询失败', e);
@@ -4673,7 +4730,7 @@ const app = createApp({
             onResultDragStart, onReferenceDrop,
             previewDragOut, onPreviewImageDragStart, onPreviewImageDragEnd, previewImageScale,
             referenceImages, addReferenceFiles, addReferenceUrls, removeReference, importReference,
-            results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, selectedResult, previewImageStyle, showLogs, showSystemConfig,
+            results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, galleryFilters, galleryLoading, galleryError, galleryEmptyText, submissionError, selectedResult, previewImageStyle, showLogs, showSystemConfig,
             openPreview, closePreview, toggleLogs, closeLogs, openSystemConfig, closeSystemConfig, saveSystemConfig, refreshTaskList, setGalleryFilter,
             onPreviewImageWheel, startPreviewImageDrag, movePreviewImageDrag, endPreviewImageDrag,
             logout, updateAuth,

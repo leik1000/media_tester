@@ -85,6 +85,60 @@ class TaskListingTests(unittest.TestCase):
         self.assertEqual(task["request_payload"], {"prompt": "detail"})
         self.assertEqual(task["logs"], ["done"])
 
+    def add_mixed_tasks(self):
+        with sqlite3.connect(self.db) as conn:
+            for task_id, task_type, status, url in (
+                ("failed-image", "image", "failed", "/stale.png"),
+                ("error-video", "video", "error", None),
+                ("pending-image", "image", "pending", None),
+                ("running-video", "video", "running", None),
+                ("missing-url", "image", "completed", None),
+                ("blank-url", "video", "completed", "   "),
+            ):
+                conn.execute(
+                    "INSERT INTO media_tasks (id, type, status, local_url, created_at, model, prompt) VALUES (?, ?, ?, ?, ?, 'test-model', 'prompt')",
+                    (task_id, task_type, status, url, "2026-09-25 12:00:00"),
+                )
+
+    def test_gallery_filters_exclude_errors_and_unfinished_assets(self):
+        self.add_mixed_tasks()
+        for gallery_filter, expected in (
+            ("all", {"0", "1", "2", "failed-image", "error-video", "pending-image", "running-video", "missing-url", "blank-url"}),
+            ("assets", {"0", "1", "2"}),
+            ("image", {"0", "2"}),
+            ("video", {"1"}),
+            ("errors", {"failed-image", "error-video"}),
+        ):
+            with self.subTest(filter=gallery_filter):
+                result = media_app.db_list_tasks(gallery_filter=gallery_filter)
+                self.assertEqual({task["id"] for task in result["tasks"]}, expected)
+                self.assertEqual(result["total"], len(expected))
+                self.assertEqual(result["filter"], gallery_filter)
+                self.assertEqual({task["id"] for task in result["active_tasks"]}, {"pending-image", "running-video"})
+        # Old callers still receive failed/unfinished image tasks when using type alone.
+        legacy = media_app.db_list_tasks(task_type="image")
+        self.assertIn("failed-image", {task["id"] for task in legacy["tasks"]})
+
+    def test_filtered_pagination_and_empty_page_clamping(self):
+        self.add_mixed_tasks()
+        result = media_app.db_list_tasks(page=2, page_size=2, gallery_filter="assets")
+        self.assertEqual([task["id"] for task in result["tasks"]], ["0"])
+        self.assertEqual((result["total"], result["total_pages"], result["page"]), (3, 2, 2))
+        result = media_app.db_list_tasks(page=99, page_size=2, gallery_filter="assets")
+        self.assertEqual(result["page"], 2)
+        result = media_app.db_list_tasks(page=99, task_type="video", gallery_filter="image")
+        self.assertEqual((result["tasks"], result["total"], result["total_pages"], result["page"]), ([], 0, 1, 1))
+
+    def test_filtered_list_tracks_task_transitions(self):
+        self.add_mixed_tasks()
+        media_app.db_update_task("running-video", status="completed", local_url="/downloads/video.mp4")
+        media_app.db_update_task("pending-image", status="failed", error="test failure")
+        assets = media_app.db_list_tasks(gallery_filter="assets")
+        errors = media_app.db_list_tasks(gallery_filter="errors")
+        self.assertIn("running-video", {task["id"] for task in assets["tasks"]})
+        self.assertIn("pending-image", {task["id"] for task in errors["tasks"]})
+        self.assertEqual(assets["active_tasks"], [])
+
     def test_status_never_reads_legacy_media_columns(self):
         connect = sqlite3.connect
 

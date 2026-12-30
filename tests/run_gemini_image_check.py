@@ -21,6 +21,8 @@ DEFAULT_OUT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_NAME = "gemini_image_test_result"
 NANO_BANANA_2_1_MODEL = "gemini-nano-banana-2.1"
 NANO_BANANA_2_1_MAX_REFERENCES = 14
+NANO_BANANA_3_MODEL = "gemini-nano-banana-3"
+NANO_BANANA_3_MAX_REFERENCES = 14
 GPT_IMAGE_2_5_STANDARD_MODELS = ("gpt-image-2.5-flare", "gpt-image-2.5-sunburst")
 GPT_IMAGE_2_5_MAX_MODELS = tuple(f"{model}-max" for model in GPT_IMAGE_2_5_STANDARD_MODELS)
 GPT_IMAGE_2_6_STANDARD_MODELS = ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
@@ -55,6 +57,7 @@ MODEL_OPTIONS = [
     "gemini-3.1-flash-image-preview",
     "gemini-3.1-flash-lite-image",
     NANO_BANANA_2_1_MODEL,
+    NANO_BANANA_3_MODEL,
     "gpt-image-2",
     *GPT_IMAGE_2_5_STANDARD_MODELS,
     *GPT_IMAGE_2_5_MAX_MODELS,

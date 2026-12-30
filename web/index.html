@@ -221,6 +221,10 @@
                                 <label class="block text-xs font-medium text-gray-400 mb-1.5">gemini-nano-banana-2.1 Key</label>
                                 <input type="password" class="glass-input text-sm" v-model="config.geminiNanoBanana21ApiKey" placeholder="此模型 API Key">
                             </div>
+                            <div v-else-if="image.model === 'gemini-nano-banana-3'">
+                                <label class="block text-xs font-medium text-gray-400 mb-1.5">gemini-nano-banana-3 Key</label>
+                                <input type="password" class="glass-input text-sm" v-model="config.geminiNanoBanana3ApiKey" placeholder="此模型 API Key">
+                            </div>
                         </div>
                         <div>
                             <label class="block text-xs font-medium text-gray-400 mb-1.5">提示词</label>
@@ -421,16 +425,14 @@
                 
                 <!-- Results Grid Area -->
                 <div class="relative min-h-0 flex-1 overflow-y-auto p-5">
-                    <div class="mb-4 flex items-center justify-between gap-4">
+                    <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h2 class="text-base font-semibold tracking-tight text-white">生成画廊</h2>
-                            <p class="text-xs text-gray-500">共 {{ totalItems }} 个结果，第 {{ currentPage }} / {{ totalPages }} 页</p>
+                            <p class="text-xs text-gray-500">当前筛选共 {{ totalItems }} 个结果，第 {{ currentPage }} / {{ totalPages }} 页</p>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <div class="flex overflow-hidden rounded-lg border border-white/10 bg-white/5">
-                                <button @click="setGalleryFilter('all')" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === 'all' ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">全部</button>
-                                <button @click="setGalleryFilter('image')" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === 'image' ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">▧ 图片</button>
-                                <button @click="setGalleryFilter('video')" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === 'video' ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">▶ 视频</button>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div class="flex flex-wrap overflow-hidden rounded-lg border border-white/10 bg-white/5">
+                                <button v-for="filter in galleryFilters" :key="filter.value" @click="setGalleryFilter(filter.value)" :aria-pressed="galleryFilter === filter.value" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === filter.value ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">{{ filter.label }}</button>
                             </div>
                             <button v-if="totalItems" @click="prevPage" :disabled="currentPage <= 1" class="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
                                 上一页
@@ -444,21 +446,26 @@
                         </div>
                     </div>
 
+                    <p v-if="isLoading" class="mb-3 text-xs text-indigo-200" role="status">有任务正在生成，完成后会自动更新画廊。可在「全部」查看任务或打开日志查看进度。</p>
+                    <p v-if="submissionError" class="mb-3 text-xs text-red-300" role="alert">{{ submissionError }}</p>
+                    <p v-if="galleryError" class="mb-3 text-xs text-red-300" role="alert">{{ galleryError }}，请点击刷新重试。</p>
+                    <p v-if="galleryLoading" class="mb-3 text-xs text-gray-400" role="status">正在加载…</p>
+
                     <!-- Empty State -->
                     <transition name="fade">
-                        <div v-if="!results.length && !isLoading" class="absolute inset-0 flex items-center justify-center text-gray-500">
+                        <div v-if="!paginatedResults.length && !galleryLoading && !galleryError" class="flex min-h-64 items-center justify-center py-12 text-gray-500">
                             <div class="flex max-w-sm flex-col items-center gap-4 text-center">
                                 <div class="w-24 h-24 rounded-3xl bg-white/5 flex items-center justify-center mb-2 shadow-[inset_0_0_20px_rgba(255,255,255,0.05)] border border-white/5">
                                     <svg class="w-10 h-10 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
                                 </div>
-                                <h3 class="text-lg font-medium text-gray-300">画廊为空</h3>
-                                <p class="text-sm">生成图片或视频后，会显示在这里。</p>
+                                <h3 class="text-lg font-medium text-gray-300">{{ galleryEmptyText }}</h3>
+                                <p class="text-sm">可以切换筛选查看其他记录。</p>
                             </div>
                         </div>
                     </transition>
 
                     <!-- Results Grid -->
-                    <div v-if="results.length" class="grid grid-cols-5 gap-3">
+                    <div v-if="paginatedResults.length" class="grid grid-cols-5 gap-3">
                         <button v-for="item in paginatedResults" :key="item.id" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
                             <div class="relative aspect-video overflow-hidden bg-black/30">
                                 <img v-if="item.status === 'completed'" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
@@ -694,6 +701,6 @@
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
     <script src="/static/chat.js?v=20261223-chatdrag5"></script>
-    <script src="/static/app.js?v=20261223-chatdrag5"></script>
+    <script src="/static/app.js?v=20261228-nano-banana-3"></script>
 </body>
 </html>

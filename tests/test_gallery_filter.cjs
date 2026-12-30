@@ -1,0 +1,91 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function boot(savedFilter) {
+    let state;
+    let respond = async () => ({ tasks: [], total: 0, page: 1, total_pages: 1 });
+    const storage = new Map(savedFilter ? [['media-tester.gallery-filter', savedFilter]] : []);
+    const intervals = new Map();
+    const requests = [];
+    const fetch = async (url) => {
+        requests.push(url);
+        const data = await respond(url);
+        return { ok: true, status: 200, json: async () => data };
+    };
+    const app = { component() {}, mount() {}, config: { compilerOptions: {} } };
+    const context = {
+        Vue: {
+            createApp(options) { state = options.setup(); return app; },
+            ref: value => ({ value }), reactive: value => value,
+            computed: getter => ({ get value() { return getter(); } }),
+            watch() {}, onMounted() {}, onBeforeUnmount() {},
+        },
+        window: { fetch, location: { pathname: '/' }, addEventListener() {} },
+        document: { querySelector: () => null },
+        localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+        fetch, URLSearchParams, console, FormData,
+        setInterval(callback) { const id = intervals.size + 1; intervals.set(id, callback); return id; },
+        clearInterval: id => intervals.delete(id),
+        setTimeout() {}, clearTimeout() {},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../web/app.js'), 'utf8'), context);
+    return { state, storage, intervals, requests, respond: fn => { respond = fn; } };
+}
+
+test('defaults to assets and remembers valid filter preferences', async () => {
+    const harness = boot();
+    assert.equal(harness.state.galleryFilter.value, 'assets');
+    await harness.state.setGalleryFilter('errors');
+    assert.equal(harness.storage.get('media-tester.gallery-filter'), 'errors');
+    assert.match(harness.requests.at(-1), /filter=errors/);
+    assert.equal(boot('video').state.galleryFilter.value, 'video');
+    assert.equal(boot('invalid').state.galleryFilter.value, 'assets');
+});
+
+test('a late response cannot overwrite a newer filter', async () => {
+    const harness = boot();
+    let resolveOld;
+    harness.respond(url => url.includes('filter=image')
+        ? new Promise(resolve => { resolveOld = resolve; })
+        : Promise.resolve({ tasks: [{ id: 'video', type: 'video', status: 'completed', url: '/video.mp4' }], total: 1, page: 1, total_pages: 1 }));
+    const old = harness.state.setGalleryFilter('image');
+    await harness.state.setGalleryFilter('video');
+    resolveOld({ tasks: [{ id: 'image' }], total: 99, page: 3, total_pages: 5 });
+    await old;
+    assert.equal(harness.state.results.value[0].id, 'video');
+    assert.equal(harness.state.totalItems.value, 1);
+    assert.equal(harness.state.currentPage.value, 1);
+    assert.equal(harness.state.galleryLoading.value, false);
+});
+
+for (const status of ['completed', 'failed', 'error']) {
+    test(`hidden running task continues polling and refreshes after ${status}`, async () => {
+        const harness = boot();
+        let terminal = false;
+        harness.respond(async url => {
+            if (url.startsWith('/api/task/')) {
+                terminal = true;
+                return { status, media_url: '/done.mp4', logs: ['done'] };
+            }
+            return {
+                tasks: terminal && status === 'completed'
+                    ? [{ id: 'task', type: 'video', status, url: '/done.mp4' }] : [],
+                active_tasks: terminal ? [] : [{ id: 'task', type: 'video', status: 'running' }],
+                total: terminal && status === 'completed' ? 1 : 0, page: 1, total_pages: 1,
+            };
+        });
+        await harness.state.refreshTaskList();
+        assert.equal(harness.state.paginatedResults.value.length, 0);
+        assert.equal(harness.state.isLoading.value, true);
+        await harness.state.setGalleryFilter('assets');
+        assert.equal(harness.intervals.size, 1);
+        await [...harness.intervals.values()][0]();
+        assert.equal(harness.intervals.size, 0);
+        assert.equal(harness.state.isLoading.value, false);
+        assert.equal(harness.state.paginatedResults.value.length, status === 'completed' ? 1 : 0);
+        assert.equal(harness.state.galleryFilter.value, 'assets');
+    });
+}
