@@ -3302,6 +3302,58 @@ const IMAGE_MODEL_CAPS = {
 const app = createApp({
     setup() {
         const tab = ref('image');
+        const mobileQuery = window.matchMedia?.('(max-width: 1023px), (pointer: coarse) and (max-height: 540px)');
+        const mobile = ref(!!mobileQuery?.matches);
+        const mobilePage = ref('gallery');
+        const advanced = ref(false);
+        const galleryScroll = ref(null);
+        const chatPanel = ref(null);
+        const mobileEntries = [
+            { id: 'gallery', label: '画廊', icon: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-6 5 7M8 8h.1' },
+            { id: 'generate', label: '生成', icon: 'M4 20l2-6L17 3l4 4-11 11-6 2Zm10-14 4 4M14 21h7' },
+            { id: 'chat', label: 'AI 对话', icon: 'M5 3h14q2 0 2 2v11q0 2-2 2H9l-6 4V5q0-2 2-2ZM8 9h8M8 13h5' },
+        ];
+        const switchPage = page => {
+            showLogs.value = false;
+            mobilePage.value = page;
+        };
+        const syncViewport = () => {
+            mobile.value = !!mobileQuery?.matches;
+            const viewport = window.visualViewport;
+            const root = document.documentElement;
+            if (mobile.value && viewport && viewport.scale === 1) {
+                root.style.setProperty('--screen-height', `${viewport.height}px`);
+                root.style.setProperty('--screen-top', `${viewport.offsetTop}px`);
+            } else {
+                root.style.removeProperty('--screen-height');
+                root.style.removeProperty('--screen-top');
+            }
+        };
+        onMounted(() => {
+            syncViewport();
+            mobileQuery?.addEventListener('change', syncViewport);
+            window.visualViewport?.addEventListener('resize', syncViewport);
+            window.visualViewport?.addEventListener('scroll', syncViewport);
+        });
+        onBeforeUnmount(() => {
+            mobileQuery?.removeEventListener('change', syncViewport);
+            window.visualViewport?.removeEventListener('resize', syncViewport);
+            window.visualViewport?.removeEventListener('scroll', syncViewport);
+        });
+        const showSubmittedTask = () => {
+            if (!mobile.value || mobilePage.value !== 'generate') return;
+            switchPage('gallery');
+            currentPage.value = 1;
+            Vue.nextTick(() => galleryScroll.value?.scrollTo(0, 0));
+        };
+        const sendPreviewToChat = async () => {
+            const item = selectedResult.value;
+            if (!item?.url || item.type !== 'image') return;
+            closePreview();
+            switchPage('chat');
+            await Vue.nextTick();
+            await chatPanel.value.attachGalleryImage({ url: item.url, taskId: item.taskId || item.id, name: item.filename });
+        };
         const isSubmitting = ref(false);
         const currentLogs = ref([]);
         const currentResult = ref(null);
@@ -3999,6 +4051,7 @@ const app = createApp({
                     durationSeconds: item.durationSeconds ?? item.duration_seconds ?? null,
                     ...item,
                 }));
+                if (mobile.value && currentPage.value !== page) galleryScroll.value?.scrollTo(0, 0);
                 currentPage.value = data.page || page;
                 totalItems.value = data.total || 0;
                 totalPages.value = data.total_pages || 1;
@@ -4335,7 +4388,9 @@ const app = createApp({
             return item;
         };
 
+        const touches = new Map();
         const resetPreviewImageTransform = () => {
+            touches.clear();
             previewImageScale.value = 1;
             previewImagePan.x = 0;
             previewImagePan.y = 0;
@@ -4389,6 +4444,12 @@ const app = createApp({
         };
 
         const startPreviewImageDrag = (event) => {
+            if (event.pointerType === 'touch') {
+                event.preventDefault();
+                touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                return;
+            }
             if (selectedResult.value?.type !== 'image' || previewImageScale.value <= 1) return;
             event.preventDefault();
             previewImageDrag.active = true;
@@ -4401,6 +4462,32 @@ const app = createApp({
         };
 
         const movePreviewImageDrag = (event) => {
+            if (touches.has(event.pointerId)) {
+                const previous = touches.get(event.pointerId);
+                const other = [...touches.values()].find(point => point !== previous);
+                const x = event.clientX, y = event.clientY;
+                touches.set(event.pointerId, { x, y });
+                const img = event.currentTarget.querySelector('img');
+                if (!img || touches.size > 2) return;
+                const box = event.currentTarget.getBoundingClientRect();
+                const before = previewImageScale.value;
+                let scale = before, dx = x - previous.x, dy = y - previous.y;
+                if (other) {
+                    const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
+                    if (distance < 1) return;
+                    scale = Math.max(1, Math.min(5, before * Math.hypot(x - other.x, y - other.y) / distance));
+                    const cx = (previous.x + other.x - box.width) / 2 - box.left;
+                    const cy = (previous.y + other.y - box.height) / 2 - box.top;
+                    dx = dx / 2 + (cx - previewImagePan.x) * (1 - scale / before);
+                    dy = dy / 2 + (cy - previewImagePan.y) * (1 - scale / before);
+                }
+                const clamp = (value, extra) => Math.sign(value) * Math.min(Math.abs(value), Math.max(0, extra / 2));
+                previewImageTransformOrigin.value = 'center center';
+                previewImageScale.value = scale;
+                previewImagePan.x = clamp(previewImagePan.x + dx, img.offsetWidth * scale - box.width);
+                previewImagePan.y = clamp(previewImagePan.y + dy, img.offsetHeight * scale - box.height);
+                return;
+            }
             if (!previewImageDrag.active || previewImageDrag.pointerId !== event.pointerId) return;
             event.preventDefault();
             previewImagePan.x = previewImageDrag.startPanX + event.clientX - previewImageDrag.startX;
@@ -4408,6 +4495,7 @@ const app = createApp({
         };
 
         const endPreviewImageDrag = (event) => {
+            if (touches.delete(event.pointerId)) return;
             if (!previewImageDrag.active || previewImageDrag.pointerId !== event.pointerId) return;
             event.currentTarget.releasePointerCapture?.(event.pointerId);
             previewImageDrag.active = false;
@@ -4439,6 +4527,7 @@ const app = createApp({
         };
 
         const toggleLogs = () => {
+            if (mobile.value) mobilePage.value = 'gallery';
             showLogs.value = !showLogs.value;
             if (showLogs.value) scrollLogs();
         };
@@ -4499,6 +4588,7 @@ const app = createApp({
                     logs: [...placeholder.logs, `[系统] 后端已接收任务：${data.internal_task_id}。`],
                 });
                 pollTask(data.internal_task_id, placeholder.id);
+                showSubmittedTask();
                 await loadPersistedTasks(currentPage.value);
             } catch (err) {
                 updateResult(placeholder.id, {
@@ -4646,6 +4736,7 @@ const app = createApp({
                     logs: [...placeholder.logs, `[系统] 后端已接收任务：${data.internal_task_id}。`],
                 });
                 pollTask(data.internal_task_id, placeholder.id);
+                showSubmittedTask();
                 await loadPersistedTasks(currentPage.value);
             } catch (err) {
                 updateResult(placeholder.id, {
@@ -4765,6 +4856,7 @@ const app = createApp({
 
         return {
             tab, isLoading, isSubmitting,
+            mobile, mobilePage, mobileEntries, switchPage, galleryScroll, chatPanel, advanced, sendPreviewToChat,
             authSettings, systemSettings,
             config, image, video,
             imageModelOptions, videoModelOptions, currentImageCapability, imageAspectRatios, imageSizeOptions, imageSupportsQuality, imageQualityOptions, imageQualityLabels: IMAGE_QUALITY_LABELS,

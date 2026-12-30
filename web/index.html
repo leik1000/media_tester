@@ -2,7 +2,8 @@
 <html lang="zh-CN" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+    <link rel="stylesheet" href="/static/mobile.css?v=20261230-1">
     <title>媒体测试工具</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -146,10 +147,13 @@
         </header>
 
         <!-- Main Content -->
-        <main class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+        <main :data-page="mobilePage" class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
             
             <!-- Left Sidebar (Config) -->
             <aside class="glass-panel relative z-10 flex w-[348px] shrink-0 flex-col gap-3 overflow-y-auto border-y-0 border-l-0 p-4 shadow-[4px_0_24px_rgba(0,0,0,0.2)] xl:w-[370px]">
+                <div class="mobile-only mode-switch">
+                    <button v-for="mode in ['image','video']" :key="mode" :aria-pressed="tab === mode" @click="tab = mode">{{ mode === 'image' ? '图片生成' : '视频生成' }}</button>
+                </div>
                 <!-- Tab Specific Settings -->
                 <!-- IMAGE CONFIG -->
                 <transition name="fade" mode="out-in">
@@ -164,7 +168,8 @@
                                 <option v-for="modelName in imageModelOptions" :key="modelName" class="bg-gray-900" :value="modelName">{{ modelName }}</option>
                             </select>
                         </div>
-                        <div class="rounded-xl border border-white/10 bg-white/[0.025] p-2.5">
+                        <button class="mobile-only advanced-toggle" :aria-expanded="advanced" @click="advanced = !advanced">高级参数 · 模型密钥 {{ advanced ? '−' : '＋' }}</button>
+                        <div v-show="!mobile || advanced" class="rounded-xl border border-white/10 bg-white/[0.025] p-2.5">
                             <div v-if="image.model === 'gpt-image-2'">
                                 <label class="block text-xs font-medium text-gray-400 mb-1.5">gpt-image-2 Key</label>
                                 <input type="password" class="glass-input text-sm" v-model="config.gptImage2ApiKey" placeholder="此模型 API Key">
@@ -271,7 +276,8 @@
                             </select>
                             <p class="mt-1.5 text-[11px] text-gray-500">{{ currentVideoCapability.description }}</p>
                         </div>
-                        <div class="rounded-xl border border-white/10 bg-white/[0.025] p-2.5">
+                        <button class="mobile-only advanced-toggle" :aria-expanded="advanced" @click="advanced = !advanced">高级参数 · 密钥与生成选项 {{ advanced ? '−' : '＋' }}</button>
+                        <div v-show="!mobile || advanced" class="rounded-xl border border-white/10 bg-white/[0.025] p-2.5">
                             <label class="block text-xs font-medium text-gray-400 mb-1.5">{{ video.model }} Key</label>
                             <input type="password" class="glass-input text-sm" v-model="config.videoApiKeys[video.model]" placeholder="此模型 API Key">
                         </div>
@@ -317,7 +323,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="flex flex-wrap gap-3">
+                        <div v-show="!mobile || advanced" class="flex flex-wrap gap-3">
                             <label v-if="videoSoundEnabled" class="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs font-medium text-gray-300">
                                 <input type="checkbox" v-model="videoGenerateAudio" class="h-4 w-4 accent-indigo-500">
                                 <span>生成音频 / 声音</span>
@@ -327,7 +333,7 @@
                                 <span>提示词增强</span>
                             </label>
                         </div>
-                        <div v-if="videoNegativePromptEnabled">
+                        <div v-if="videoNegativePromptEnabled" v-show="!mobile || advanced">
                             <label class="block text-xs font-medium text-gray-400 mb-1.5">反向提示词</label>
                             <textarea class="glass-input text-sm resize-none" v-model="video.negativePrompt" rows="2" placeholder="negative_prompt，可留空"></textarea>
                         </div>
@@ -406,6 +412,7 @@
                 </transition>
 
                 <div class="sticky bottom-0 -mx-4 mt-1 bg-slate-950/75 px-4 pb-1 pt-3 backdrop-blur-xl">
+                    <p v-if="mobile && submissionError" role="alert" class="mb-2 max-h-20 overflow-auto break-words text-sm text-red-300">{{ submissionError }}</p>
                     <button @click="submitTask" 
                             :disabled="isSubmitting"
                             class="flex w-full items-center justify-center gap-3 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-3 font-semibold text-white shadow-[0_0_20px_rgba(79,70,229,0.3)] transition-all duration-300 hover:from-indigo-500 hover:to-purple-500 hover:shadow-[0_0_30px_rgba(79,70,229,0.5)] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none">
@@ -424,14 +431,14 @@
             <section class="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col">
                 
                 <!-- Results Grid Area -->
-                <div class="relative min-h-0 flex-1 overflow-y-auto p-5">
+                <div ref="galleryScroll" class="gallery-scroll relative min-h-0 flex-1 overflow-y-auto p-5">
                     <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h2 class="text-base font-semibold tracking-tight text-white">生成画廊</h2>
                             <p class="text-xs text-gray-500">当前筛选共 {{ totalItems }} 个结果，第 {{ currentPage }} / {{ totalPages }} 页</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <div class="flex flex-wrap overflow-hidden rounded-lg border border-white/10 bg-white/5">
+                            <div class="filters flex flex-wrap overflow-hidden rounded-lg border border-white/10 bg-white/5">
                                 <button v-for="filter in galleryFilters" :key="filter.value" @click="setGalleryFilter(filter.value)" :aria-pressed="galleryFilter === filter.value" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === filter.value ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">{{ filter.label }}</button>
                             </div>
                             <button v-if="totalItems" @click="prevPage" :disabled="currentPage <= 1" class="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
@@ -466,7 +473,7 @@
                     </transition>
 
                     <!-- Results Grid -->
-                    <div v-if="paginatedResults.length" class="grid grid-cols-5 gap-3">
+                    <div v-if="paginatedResults.length" class="gallery-grid grid grid-cols-5 gap-3">
                         <div v-for="item in paginatedResults" :key="item.id" role="button" tabindex="0" @keydown.enter.self="openPreview(item)" @keydown.space.prevent.self="openPreview(item)" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
                             <div class="relative aspect-video overflow-hidden bg-black/30">
                                 <img v-if="item.status === 'completed'" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
@@ -492,7 +499,7 @@
                                         <svg class="ml-1 h-6 w-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"></path></svg>
                                     </div>
                                 </div>
-                                <div class="absolute bottom-2 left-2 right-24">
+                                <div class="desktop-meta absolute bottom-2 left-2 right-24">
                                     <p class="truncate text-xs font-semibold text-white">{{ item.model }}</p>
                                     <p class="mt-0.5 truncate text-[11px] text-gray-300">{{ item.meta }}</p>
                                 </div>
@@ -501,16 +508,22 @@
                                 </div>
                             </div>
                             <div class="p-2.5">
+                                <div class="mobile-only card-info"><strong>{{ item.model }}</strong><span>{{ item.meta }}</span></div>
                                 <p class="truncate text-[11px] text-gray-500">{{ item.createdAt }}</p>
                                 <button v-if="isActiveTask(item)" type="button" @click.stop="endTaskTracking(item)" :disabled="item.status === 'starting' && !item.taskId || endingTasks.has(item.taskId || item.id)" title="结束本地跟踪，不代表上游任务已取消或停止计费；记录保留在报错中。" class="mt-2 rounded border border-red-300/20 px-2 py-1 text-[11px] text-red-200 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-40">{{ endingTasks.has(item.taskId || item.id) ? '正在结束…' : '结束跟踪' }}</button>
                             </div>
                         </div>
                     </div>
+                    <nav v-if="totalPages > 1" class="mobile-only pager" aria-label="画廊翻页">
+                        <button @click="prevPage" :disabled="currentPage <= 1">上一页</button>
+                        <span>{{ currentPage }} / {{ totalPages }}</span>
+                        <button @click="nextPage" :disabled="currentPage >= totalPages">下一页</button>
+                    </nav>
                 </div>
 
                 <!-- Preview Modal -->
                 <transition name="fade">
-                    <div v-if="selectedResult" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl transition-opacity duration-150" :class="previewDragOut ? 'pointer-events-none opacity-0' : ''" @click.self="closePreview">
+                    <div v-if="selectedResult" role="dialog" aria-label="作品预览" class="preview-modal fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl transition-opacity duration-150" :class="previewDragOut ? 'pointer-events-none opacity-0' : ''" @click.self="closePreview">
                         <div class="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-950/90 shadow-[0_30px_90px_rgba(0,0,0,0.65)]">
                             <div class="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-4">
                                 <div class="min-w-0">
@@ -518,7 +531,7 @@
                                     <p class="truncate text-xs text-gray-500">{{ selectedResult.meta }} · {{ selectedResult.createdAt }}</p>
                                     <p v-if="selectedResult.type === 'image' && selectedResult.status === 'completed'" class="mt-0.5 text-[11px] text-indigo-300/80">提示：直接把图片拖到右侧对话框，即可作为对话图片</p>
                                 </div>
-                                <button @click="closePreview" class="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-gray-300 transition hover:bg-white/10 hover:text-white">
+                                <button aria-label="关闭预览" @click="closePreview" class="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-gray-300 transition hover:bg-white/10 hover:text-white">
                                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                 </button>
                             </div>
@@ -551,13 +564,14 @@
                                 <div v-else-if="selectedResult.type === 'image'" @wheel.prevent="onPreviewImageWheel" @pointerdown="startPreviewImageDrag" @pointermove="movePreviewImageDrag" @pointerup="endPreviewImageDrag" @pointercancel="endPreviewImageDrag" class="flex max-h-[68vh] min-h-[260px] touch-none items-center justify-center overflow-auto rounded-2xl">
                                     <img :src="selectedResult.url" :style="previewImageStyle" :draggable="previewImageScale <= 1" @dragstart="onPreviewImageDragStart($event, selectedResult)" @dragend="onPreviewImageDragEnd" class="mx-auto max-h-[68vh] max-w-full rounded-2xl border border-white/10 object-contain shadow-2xl">
                                 </div>
-                                <video v-else controls autoplay class="mx-auto max-h-[68vh] w-full rounded-2xl border border-white/10 bg-black shadow-2xl">
+                                <video v-else controls autoplay playsinline class="mx-auto max-h-[68vh] w-full rounded-2xl border border-white/10 bg-black shadow-2xl">
                                     <source :src="selectedResult.url" type="video/mp4">
                                 </video>
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-5 py-4">
                                 <p class="line-clamp-2 max-w-3xl text-sm text-gray-400">{{ selectedResult.prompt }}</p>
                                 <div v-if="selectedResult.status === 'completed' && selectedResult.url" class="flex gap-2">
+                                    <button v-if="mobile && selectedResult.type === 'image'" class="rounded-lg bg-indigo-500/25 text-indigo-100" @click="sendPreviewToChat">发送到 AI 对话</button>
                                     <a :href="'/api/task/' + encodeURIComponent(selectedResult.taskId || selectedResult.id) + '/download'" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">下载</a>
                                     <a :href="selectedResult.url" target="_blank" rel="noopener" class="rounded-lg bg-white/5 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/10">打开 R2 链接</a>
                                 </div>
@@ -594,8 +608,14 @@
             </section>
 
             <!-- Right Chat Panel（可收缩的 AI 对话栏） -->
-            <chat-panel></chat-panel>
+            <chat-panel ref="chatPanel" :mobile="mobile" class="chat-panel"></chat-panel>
         </main>
+        <nav class="mobile-only mobile-nav" aria-label="主要功能">
+            <button v-for="entry in mobileEntries" :key="entry.id" :aria-current="mobilePage === entry.id ? 'page' : null" @click="switchPage(entry.id)">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="entry.icon"></path></svg>
+                {{ entry.label }}<i v-if="entry.id === 'gallery' && isLoading" aria-label="生成中"></i>
+            </button>
+        </nav>
 
         <!-- System Config Modal -->
         <transition name="fade">
@@ -703,7 +723,7 @@
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
     <script src="/static/chat-copy.js?v=20261230-copy1"></script>
-    <script src="/static/chat.js?v=20261230-copy1"></script>
-    <script src="/static/app.js?v=20261230-task-lifecycle1"></script>
+    <script src="/static/chat.js?v=20261230-mobile1"></script>
+    <script src="/static/app.js?v=20261230-mobile1"></script>
 </body>
 </html>

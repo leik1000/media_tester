@@ -1,0 +1,97 @@
+.mobile-only { display: none; }
+.gallery-scroll { container-type: inline-size; }
+@container (max-width: 920px) {
+    .gallery-scroll .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 660px) {
+    .gallery-scroll .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px), (pointer: coarse) and (max-height: 540px) {
+    #app {
+        position: fixed; inset: var(--screen-top, 0px) 0 auto;
+        height: var(--screen-height, 100dvh); max-height: none;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+        font-size: 16px;
+    }
+    #app .mobile-only { display: flex; }
+    #app > header { padding: 0 12px; height: 52px; }
+    #app > header h1 { font-size: 16px; gap: 6px; white-space: nowrap; }
+    #app > header > div { gap: 4px; }
+    #app > header button { margin: 0; padding: 0 8px; font-size: 13px; }
+    #app > header .tab-btn, #app > header button svg, #app .desktop-meta,
+    #app:has(.preview-modal) > header, #app:has(.preview-modal) .mobile-nav,
+    #app > main:not([data-page='generate']) > aside:not(.chat-panel),
+    #app > main:not([data-page='gallery']) > section,
+    #app > main:not([data-page='chat']) .chat-panel { display: none; }
+    #app > main > aside { width: 100%; min-width: 0; position: relative; inset: auto; transition: none; }
+    #app > main > aside:not(.chat-panel) { padding-bottom: 0; scroll-padding-bottom: 86px; }
+    #app > main > aside:not(.chat-panel) > * { flex-shrink: 0; }
+    #app > main > aside > .sticky { margin-top: auto; padding-bottom: 10px; z-index: 2; background: #080d20f5; }
+    #app :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; min-width: 0; }
+    #app :is(button, .glass-input, .compact-upload, label.cursor-pointer) { min-height: 44px; }
+    #app :is(.chat-icon-btn, button.rounded-full) { min-width: 44px; flex-shrink: 0; }
+    #app :is(.text-xs, .chat-mini-btn) { font-size: 14px; line-height: 1.45; }
+    #app :is([class*='text-[10px]'], [class*='text-[11px]']) { font-size: 12px; line-height: 1.45; }
+    #app .text-gray-500 { color: #9baac0; }
+    #app .glass-input { padding: 10px; }
+    #app textarea.glass-input { min-height: 96px; }
+    #app .chat-panel header { flex-shrink: 0; }
+    #app .chat-panel footer { padding-block: 4px; }
+    #app .mode-switch, #app .mobile-nav, #app .pager { align-items: center; gap: 6px; }
+    #app .mode-switch { background: #ffffff08; padding: 4px; border-radius: 14px; }
+    #app .mode-switch button, #app .pager button { flex: 1; border-radius: 10px; color: #b8c2d7; }
+    #app .mode-switch [aria-pressed=true] { color: white; background: #4f46e5; }
+    #app .advanced-toggle { width: 100%; align-items: center; color: #b7bcff; font-size: 14px; }
+    #app .mobile-nav {
+        background: #0b1124; border-top: 1px solid #ffffff18; flex-shrink: 0;
+        padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    }
+    #app .mobile-nav button {
+        flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        position: relative; gap: 2px; padding: 5px; font-size: 13px; color: #a3afc5; border-radius: 12px;
+    }
+    #app .mobile-nav [aria-current] { color: #c7d2fe; background: #6366f12b; }
+    #app .mobile-nav i { position: absolute; top: 6px; left: calc(50% + 14px); width: 7px; height: 7px; background: #67e8f9; border-radius: 50%; }
+    #app .gallery-scroll { padding: 12px; overscroll-behavior: contain; }
+    #app .gallery-scroll > div:first-child { gap: 10px; position: relative; }
+    #app .gallery-scroll > div:first-child > div:last-child { width: 100%; min-width: 0; }
+    #app .gallery-scroll > div:first-child > div > button:not(:last-child) { display: none; }
+    #app .gallery-scroll > div:first-child > div > button:last-child { position: absolute; top: 0; right: 0; }
+    #app .filters { flex-wrap: nowrap; overflow-x: auto; width: 100%; border-radius: 12px; }
+    #app .filters button { flex: 1 0 auto; padding: 0 9px; white-space: nowrap; font-size: 15px; }
+    #app .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #app .gallery-grid .aspect-video { aspect-ratio: 1; }
+    #app .gallery-grid button { width: 100%; font-size: 14px; }
+    #app .card-info { flex-direction: column; gap: 3px; margin-bottom: 4px; font-size: 13px; color: #c4cee1; }
+    #app .card-info strong { font-size: 14px; color: white; overflow-wrap: anywhere; }
+    #app .card-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #app .pager { margin-top: 18px; gap: 20px; }
+    #app .pager button { background: #ffffff10; }
+    #app .pager :disabled { opacity: .45; }
+    #app .preview-modal { position: absolute; padding: 0; }
+    #app .preview-modal > div { height: 100%; max-height: none; border-radius: 0; border: 0; padding-bottom: env(safe-area-inset-bottom); }
+    #app .preview-modal > div > div { padding: 10px 12px; overflow-wrap: anywhere; }
+    #app .preview-modal > div > div:first-child p:nth-child(3) { display: none; }
+    #app .preview-modal > div > div:nth-child(2) { min-height: 0; padding: 0; }
+    #app .preview-modal .touch-none, #app .preview-modal video { width: 100%; height: 100%; min-height: 0; max-height: none; overflow: hidden; border-radius: 0; }
+    #app .preview-modal img { max-height: 100%; border: none; border-radius: 0; -webkit-user-drag: none; user-select: none; }
+    #app .preview-modal > div > div:last-child > div { width: 100%; }
+    #app .preview-modal :is(a, button) { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 6px; font-size: 14px; }
+    #app .preview-modal > div > div:last-child :is(a, button) { flex: 1 0 auto; }
+    #app > .fixed { position: absolute; padding: 6px; }
+    #app > .fixed form { max-height: 100%; }
+}
+@media (max-width: 350px) {
+    #app .gallery-grid { grid-template-columns: 1fr; }
+    #app > header h1 svg { display: none; }
+    #app > header button { padding-inline: 5px; }
+}
+@media (min-width: 680px) and (max-width: 1023px) {
+    #app .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-height: 500px) and (max-width: 1023px) {
+    #app .mobile-nav button { flex-direction: row; gap: 6px; }
+    #app .preview-modal > div > div:last-child > p { display: none; }
+    #app .preview-modal > div > div:not(:nth-child(2)) { padding-block: 4px; }
+    #app:has(main:not([data-page='gallery'])) > header { display: none; }
+}

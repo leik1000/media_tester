@@ -154,10 +154,16 @@
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.16); border-radius: 5px; }
         ::-webkit-scrollbar-track { background-color: transparent; }
+        @media (max-width: 1023px), (pointer: coarse) and (max-height: 540px) {
+            .message-bubble, #text-input, #text-input-container { font-size: 16px !important; }
+            .mt-copy-block { min-height: 44px; padding-inline: 14px; font-size: 14px; }
+            .ai-message-text pre > code { font: 15px/1.6 system-ui, sans-serif; }
+        }
     `;
 
     window.MediaTesterChat = {
         name: 'chat-panel',
+        props: { mobile: Boolean },
         setup() {
             const open = ref(storageGet(STORAGE.open, '0') === '1');
             const providers = ref([]);
@@ -953,14 +959,15 @@
                 dragActive.value = false;
             };
 
-            const handleGalleryDrop = async (transfer) => {
-                const item = parseGalleryTransfer(transfer);
+            const handleGalleryDrop = transfer => attachGalleryImage(parseGalleryTransfer(transfer));
+            const attachGalleryImage = async (item) => {
                 if (!item) {
                     showAttachNotice('未识别到图片，请从画廊或预览图重新拖拽');
                     return;
                 }
                 attachBusy.value = true;
                 try {
+                    await waitForChatRender();
                     const file = await fetchGalleryImageFile(item);
                     const before = countPendingAttachments();
                     const accepted = addFilesToChat([file]);
@@ -1183,7 +1190,7 @@
                 onPanelDragEnter, onPanelDragOver, onPanelDragLeave, onPanelDrop,
                 memories, newMemory, settingsForm, settingsLoaded, settingsSaving, settingsMessage,
                 formatTokens,
-                expand, collapse, togglePanel, closePanel, openSystemConfig,
+                expand, collapse, togglePanel, closePanel, openSystemConfig, attachGalleryImage,
                 newConversation, openConversation, renameConversation, removeConversation, loadConversations,
                 addMemory, toggleMemory, deleteMemory, saveSettings,
                 loadModels,
@@ -1194,7 +1201,7 @@
                    class="glass-panel relative z-20 flex shrink-0 flex-col overflow-hidden border-y-0 border-r-0 shadow-[4px_0_24px_rgba(0,0,0,0.2)] transition-all duration-200"
                    :class="open ? 'w-[400px] xl:w-[430px] max-[1180px]:fixed max-[1180px]:bottom-0 max-[1180px]:right-0 max-[1180px]:top-14 max-[1180px]:z-30 max-[1180px]:shadow-[-20px_0_60px_rgba(0,0,0,0.45)]' : 'w-11'"
                    @dragenter="onPanelDragEnter" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
-                <button v-show="!open" type="button" @click="expand"
+                <button v-show="!mobile && !open" type="button" @click="expand"
                         class="flex h-full w-full flex-col items-center gap-3 py-4 text-indigo-300 transition hover:bg-white/5 hover:text-indigo-100"
                         title="展开 AI 对话">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 10h8M8 14h5m-8 6l2.4-2.4A2 2 0 018.1 17H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v9a2 2 0 002 2h1.1"></path></svg>
@@ -1202,7 +1209,7 @@
                     <span v-if="streaming" class="h-2 w-2 animate-pulse rounded-full bg-indigo-400"></span>
                 </button>
 
-                <div v-show="open" class="flex min-h-0 flex-1 flex-col">
+                <div v-show="mobile || open" class="flex min-h-0 flex-1 flex-col">
                     <header class="flex items-center gap-1.5 border-b border-white/5 px-2.5 py-2">
                         <select v-model="selectedModel" class="glass-input min-w-0 flex-1 appearance-none !py-1.5 text-xs" :title="'选择模型'">
                             <option v-if="!modelOptions.length" value="">{{ modelsLoading ? '正在读取模型…' : '未配置模型' }}</option>
@@ -1215,7 +1222,7 @@
                         <button type="button" class="chat-icon-btn" :class="panel === 'memory' ? 'chat-icon-btn-active' : ''" title="记忆与设置" @click="togglePanel('memory')">
                             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path></svg>
                         </button>
-                        <button type="button" class="chat-icon-btn" title="收起" @click="collapse">
+                        <button v-if="!mobile" type="button" class="chat-icon-btn" title="收起" @click="collapse">
                             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
                         </button>
                     </header>
@@ -1350,7 +1357,7 @@
                 </div>
 
                 <!-- 图片读取 / 错误提示 -->
-                <div v-if="open && (attachBusy || attachNotice)" class="pointer-events-none absolute inset-x-4 bottom-24 z-40 flex justify-center">
+                <div v-if="(mobile || open) && (attachBusy || attachNotice)" class="pointer-events-none absolute inset-x-4 bottom-24 z-40 flex justify-center">
                     <div class="max-w-full truncate rounded-lg border px-3 py-1.5 text-[11px] shadow-xl backdrop-blur-md"
                          :class="attachBusy ? 'border-indigo-300/25 bg-indigo-950/90 text-indigo-100' : 'border-amber-300/25 bg-amber-950/90 text-amber-100'">
                         {{ attachBusy ? '正在读取图片并添加到对话…' : attachNotice }}
