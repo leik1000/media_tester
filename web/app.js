@@ -4592,17 +4592,8 @@ const app = createApp({
             return `${seconds}s`;
         };
 
-        let returnToChat = false;
-        const previewCreation = card => {
-            returnToChat = mobile.value;
-            if (mobile.value) switchPage('gallery');
-            openPreview({ ...card, id: card.taskId, type: card.kind, model: card.params.model,
-                prompt: card.params.prompt, meta: [card.params.aspect_ratio, card.params.image_size || card.params.resolution].filter(Boolean).join(' · ') });
-        };
         const closePreview = () => {
             selectedResult.value = null;
-            if (returnToChat && mobile.value) switchPage('chat');
-            returnToChat = false;
             resetPreviewImageTransform();
         };
 
@@ -4931,7 +4922,7 @@ const app = createApp({
 
         return {
             tab, isLoading, isSubmitting,
-            previewCreation, loadPersistedTasks,
+            loadPersistedTasks,
             mobile, mobilePage, mobileEntries, switchPage, galleryScroll, chatPanel, advanced, sendPreviewToChat,
             authSettings, systemSettings,
             config, image, video,

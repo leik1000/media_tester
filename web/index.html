@@ -598,7 +598,7 @@
             </section>
 
             <!-- Right Chat Panel（可收缩的 AI 对话栏） -->
-            <chat-panel ref="chatPanel" :mobile="mobile" :prefs="config.creation" @preview="previewCreation" @submitted="loadPersistedTasks()" class="chat-panel"></chat-panel>
+            <chat-panel ref="chatPanel" :mobile="mobile" :prefs="config.creation" @submitted="loadPersistedTasks()" class="chat-panel"></chat-panel>
         </main>
         <nav class="mobile-only mobile-nav" aria-label="主要功能">
             <button v-for="entry in mobileEntries" :key="entry.id" :aria-current="mobilePage === entry.id ? 'page' : null" @click="switchPage(entry.id)">
@@ -714,8 +714,8 @@
     </style>
     <script src="/static/chat-copy.js?v=20261230-copy1"></script>
     <link rel="stylesheet" href="/static/creations.css?v=1">
-    <script src="/static/creations.js?v=3"></script>
-    <script src="/static/chat.js?v=20261230-tools1"></script>
-    <script src="/static/app.js?v=20261230-tools2"></script>
+    <script src="/static/creations.js?v=4"></script>
+    <script src="/static/chat.js?v=20261230-gallery"></script>
+    <script src="/static/app.js?v=20261230-gallery"></script>
 </body>
 </html>

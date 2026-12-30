@@ -239,7 +239,7 @@ class CreationService:
                         yield finish
                     return
                 if not finish or finish.get('reason') not in ('tool_calls', 'stop'):
-                    raise chat.ChatUpstreamError('工具请求不完整，已创建的卡片可在作品中查看')
+                    raise chat.ChatUpstreamError('工具请求不完整，已提交的任务可在画廊查看。')
                 force_more = False
                 assistant = dict(role='assistant', content=''.join(text), tool_calls=calls)
                 if reasoning:
@@ -297,7 +297,8 @@ class CreationService:
             note = '（单次最多 10 项）' if (requested or 0) > MAX_CREATIONS or len(created)==MAX_CREATIONS else ''
             if requested and len(created) < limit:
                 note += f'（本次请求 {limit} 项，尚缺 {limit-len(created)} 项）'
-            yield {'type':'delta','text':f'\n\n已创建 {len(created)} 张生成卡片{note}：{"、".join(created)}。可在「作品」中查看。'}
+            hint = '可在画廊查看进度和结果。' if mode == 'auto' else '请确认生成，提交后可在画廊查看。'
+            yield {'type':'delta','text':f'\n\n已创建 {len(created)} 项生成任务{note}：{"、".join(created)}。{hint}'}
             yield {'type':'finish','reason':'stop'}
         return run
 

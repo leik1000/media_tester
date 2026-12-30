@@ -164,7 +164,7 @@
     window.MediaTesterChat = {
         name: 'chat-panel',
         props: { mobile: Boolean, prefs: Object },
-        emits: ['submitted', 'preview'],
+        emits: ['submitted'],
         components: { CreationTray: window.CreationTray },
         setup() {
             const tray = ref(null);
@@ -1237,7 +1237,7 @@
                     </header>
 
                     <creation-tray ref="tray" :cid="currentId" :api="api" :prefs="prefs" v-model="mode" :streaming="streaming"
-                        @submitted="$emit('submitted')" @preview="$emit('preview', $event)"></creation-tray>
+                        @submitted="$emit('submitted')"></creation-tray>
                     <div class="relative min-h-0 flex-1">
                         <deep-chat ref="chatEl" class="block h-full w-full"></deep-chat>
 

@@ -1,67 +1,41 @@
-// Persistent conversation cards live outside Deep Chat's replaceable message DOM.
+// Only unsubmitted drafts need controls here. Submitted tasks live in the gallery.
 window.CreationTray = {
     props: ['cid', 'api', 'prefs', 'modelValue', 'streaming'],
-    emits: ['update:modelValue', 'submitted', 'preview'],
+    emits: ['update:modelValue', 'submitted'],
     setup(props, { emit, expose }) {
         const { ref, computed, watch, onBeforeUnmount } = Vue;
         const cards = ref([]), assets = ref({}), models = ref({image: [], video: []});
         const selected = ref(''), panel = ref(''), busy = ref(false), error = ref('');
         const card = computed(() => cards.value.find(c => c.id === selected.value) || cards.value.at(-1));
         const batch = computed(() => cards.value.filter(c => c.batch === card.value?.batch && c.status === 'draft'));
-        const labels = {draft:'待确认', starting:'提交中', pending:'排队中', running:'生成中', completed:'已完成', error:'失败', failed:'失败'};
-        const running = c => ['starting','pending','running'].includes(c.status);
         const path = id => `/api/chat/conversations/${encodeURIComponent(id)}/creations`;
-        let timer, serial = 0;
+        let serial = 0;
         async function refresh(id = props.cid) {
             if (!id || id !== props.cid) return;
             const seq = ++serial;
-            clearTimeout(timer);
             try {
                 const data = await props.api(path(id));
                 if (seq !== serial || id !== props.cid) return;
-                for (const c of data.cards) {
+                const drafts = data.cards.filter(c => c.status === 'draft');
+                for (const c of drafts) {
                     const old = cards.value.find(o => o.id === c.id);
-                    if (old?.status === 'draft' && c.status === 'draft') c.params = old.params;
-                    if (old && running(old) && !running(c)) emit('submitted');
+                    if (old) c.params = old.params;
                 }
-                cards.value = data.cards;
+                cards.value = drafts;
+                if (!drafts.length && panel.value === 'cards') panel.value = '';
                 assets.value = data.assets;
                 models.value = data.models;
             } catch (e) {
                 if (seq === serial) error.value = e.message;
-            } finally {
-                if (seq === serial && cards.value.some(running)) timer = setTimeout(() => refresh(id), 4500);
             }
         }
         watch(() => props.cid, id => {
             ++serial;
-            clearTimeout(timer);
             selected.value = panel.value = error.value = '';
             cards.value = []; assets.value = {};
             refresh(id);
         }, { immediate: true });
-        onBeforeUnmount(() => { ++serial; clearTimeout(timer); });
-        async function act(action, uid = card.value?.id, id = props.cid) {
-            if (!uid || !id || busy.value) return;
-            const c = cards.value.find(x => x.id === uid);
-            busy.value = true; error.value = '';
-            try {
-                let url = path(id) + '/' + uid, body = {};
-                if (action === 'end') url = `/api/task/${c.taskId}/end-tracking`;
-                if (action === 'confirm') body.params = c.params;
-                if (action === 'copy' || action === 'video') {
-                    url += '/copy'; body.video = action === 'video';
-                }
-                const result = await props.api(url, { method: 'POST', body: JSON.stringify(body) });
-                if (result.id && props.cid === id) selected.value = result.id;
-                if (!result.id) emit('submitted');
-            } catch (e) {
-                if (props.cid === id) error.value = e.message;
-            } finally {
-                await refresh(id);
-                busy.value = false;
-            }
-        }
+        onBeforeUnmount(() => { ++serial; });
         let queue = Promise.resolve();
         function enqueue(id, items) {
             queue = queue.then(async () => {
@@ -77,15 +51,16 @@ window.CreationTray = {
             });
             return queue;
         }
-        async function confirmBatch() {
-            if (busy.value || !batch.value.length) return;
+        async function confirmBatch(items) {
+            if (busy.value || !items.length) return;
             busy.value = true; error.value = '';
-            try { await enqueue(props.cid, JSON.parse(JSON.stringify(batch.value))); }
+            try { await enqueue(props.cid, JSON.parse(JSON.stringify(items))); }
             finally { busy.value = false; }
         }
         expose({receive(id, event) {
             if (props.cid === id) {
-                selected.value = event.id; panel.value = 'cards'; error.value = '';
+                selected.value = event.id; error.value = '';
+                if (!event.auto || props.modelValue !== 'auto') panel.value = 'cards';
             }
             if (event.auto && props.modelValue === 'auto') enqueue(id, [{id:event.id}]);
             else refresh(id);
@@ -119,7 +94,7 @@ window.CreationTray = {
             if (list.includes(label)) list.splice(list.indexOf(label), 1); else list.push(label);
             if (card.value.kind === 'video') { p.frames = list.length > 0 && list.length <= 2; reset(); }
         };
-        return {card, cards, batch, confirmBatch, assets, labels, selected, panel, busy, error, models, catalog, fields, running, toggle, act, reset, reference,
+        return {card, cards, batch, confirmBatch, assets, selected, panel, busy, error, models, catalog, fields, toggle, reset, reference,
             names:{aspect_ratio:'比例', duration:'时长（秒）', resolution:'分辨率', quality:'质量', image_size:'尺寸'}};
     },
     template: `
@@ -128,7 +103,7 @@ window.CreationTray = {
             <select aria-label="创作模式" :value="modelValue" :disabled="streaming || busy" @change="$emit('update:modelValue',$event.target.value)">
                 <option value="off">仅对话</option><option value="confirm">确认生成</option><option value="auto">自动生成</option>
             </select>
-            <button @click="toggle('cards')" :aria-expanded="panel==='cards'">作品 {{cards.length || ''}} <span v-if="card">· {{labels[card.status]}}</span></button>
+            <button v-if="cards.length" @click="toggle('cards')" :aria-expanded="panel==='cards'">{{panel==='cards'?'收起':'待确认 '+cards.length}}</button>
             <button @click="toggle('prefs')" :aria-expanded="panel==='prefs'">设置</button>
         </div>
         <p v-if="error" role="alert" @click="error=''">{{error}}</p>
@@ -147,12 +122,11 @@ window.CreationTray = {
             <small v-if="prefs.aspect_ratio==='subject'">人像默认 9:16，风景、海报等默认 16:9。对话中指定的比例优先。</small>
             <small>仅可使用已配置密钥的模型。自动生成会直接提交，每条消息最多 10 项。</small>
         </div>
-        <div v-if="panel==='cards'" class="ct-box">
-            <p v-if="!card">试试「生成一张 9:16 的城市夜景图」</p>
-            <select v-if="cards.length" aria-label="本次对话的作品" :value="card.id" @change="selected=$event.target.value;error=''">
-                <option v-for="c in [...cards].reverse()" :value="c.id">{{c.label}} · {{labels[c.status]}} · {{c.params.model}}</option>
+        <div v-if="panel==='cards' && card" class="ct-box">
+            <select aria-label="待确认的生成任务" :value="card.id" @change="selected=$event.target.value;error=''">
+                <option v-for="c in [...cards].reverse()" :value="c.id">{{c.label}} · {{c.params.model}}</option>
             </select>
-            <button v-if="batch.length > 1 && modelValue !== 'off'" :disabled="busy || streaming" @click="confirmBatch">确认本批全部生成（{{batch.length}} 项）</button>
+            <button v-if="batch.length > 1 && modelValue !== 'off'" :disabled="busy || streaming" @click="confirmBatch(batch)">确认本批全部生成（{{batch.length}} 项）</button>
             <template v-if="card?.status==='draft'">
                 <textarea rows="3" aria-label="生成提示词" placeholder="描述你想要的画面或运镜" v-model="card.params.prompt"></textarea>
                 <select aria-label="生成模型" v-model="card.params.model" @change="reset"><option v-for="m in models[card.kind]" :value="m">{{m}}</option></select>
@@ -167,20 +141,7 @@ window.CreationTray = {
                 <small v-if="Object.keys(assets).length">{{card ? '点选参考图：'+(card.params.references.join(' → ') || '未选') : '可在对话中引用以下编号'}}</small>
                 <div v-if="Object.keys(assets).length" class="ct-assets"><button v-for="(url,label) in assets" :aria-pressed="card?.params.references.includes(label)" @click="card && reference(label)"><img loading="lazy" :src="url">{{label}}</button></div>
             </template>
-            <button v-if="card?.status==='draft'" class="ct-primary" :disabled="busy || modelValue==='off' || !card.params.prompt.trim()" @click="act('confirm')">{{busy?'提交中…':modelValue==='off'?'请切换创作模式':'确认生成'}}</button>
-            <template v-else-if="card">
-                <img v-if="card.url && card.kind==='image'" class="ct-result" :src="card.thumbnail || card.url" alt="查看原图" @click="$emit('preview',card)">
-                <video v-if="card.url && card.kind==='video'" controls playsinline preload="none" class="ct-result" :poster="card.thumbnail" :src="card.url"></video>
-                <p v-if="card.error" role="alert">{{card.error}}</p>
-                <details><summary>{{card.label}} · {{labels[card.status]}} · 提示词和参数</summary>{{card.params.prompt}}<br>{{[card.params.model,card.params.aspect_ratio,card.params.image_size,card.params.quality,card.params.resolution,card.params.duration && card.params.duration+'s',...card.params.references].filter(Boolean).join(' · ')}}</details>
-                <div class="ct-bar">
-                    <button v-if="running(card)" :disabled="busy || card.status==='starting'" @click="act('end')">结束跟踪</button>
-                    <button v-else :disabled="busy" @click="act('copy')">重新生成</button>
-                    <button v-if="card.url && card.kind==='image'" :disabled="busy" @click="act('video')">做视频</button>
-                    <a v-if="card.url" :href="'/api/task/'+card.taskId+'/download'">下载</a>
-                    <button @click="panel=''">收起</button>
-                </div>
-            </template>
+            <button class="ct-primary" :disabled="busy || modelValue==='off' || !card.params.prompt.trim()" @click="confirmBatch([card])">{{busy?'提交中…':modelValue==='off'?'请切换创作模式':'确认生成'}}</button>
         </div>
     </section>`
 };
