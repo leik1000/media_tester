@@ -714,14 +714,19 @@
     </div>
 
     <style>
+        #app > main:has(.desktop-viewer):has(.preview-modal:not(.pointer-events-none)),
         #app > main > section:has(.preview-modal:not(.pointer-events-none)) { z-index: 40; }
         /* Keep the shell and navigation stationary while media loads or changes aspect. */
         .preview-modal .desktop-viewer {
             display: grid;
             grid-template-rows: 68px minmax(0, 1fr) 64px;
-            width: 100%; max-width: none;
-            height: calc(100dvh - 32px); max-height: none;
+            width: calc(100% - 32px); max-width: none;
+            height: calc(100dvh - 64px); max-height: none;
         }
+        .desktop-viewer > div:first-child > button {
+            flex: none; width: 44px; height: 44px; background-color: #ffffff18; color: white;
+        }
+        .desktop-viewer > div:first-child > button:hover { background-color: #ffffff30; }
         .desktop-viewer > div { min-width: 0; padding-block: 0; }
         .desktop-viewer > div:first-child p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
         .desktop-viewer > div:last-child { flex-wrap: nowrap; }
