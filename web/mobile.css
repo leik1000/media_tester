@@ -7,6 +7,28 @@
     .gallery-scroll .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 1023px), (pointer: coarse) and (max-height: 540px) {
+    /* Keep the scrolling surface independent of the background and glass layers. */
+    html body { animation: none; background: #090f22; }
+    #app > header, #app .gallery-grid > .group, #app .gallery-grid [class*='backdrop-blur'] {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        box-shadow: none;
+    }
+    #app .gallery-grid > .group {
+        contain: paint;
+        background: #141c31;
+        border-color: #ffffff18;
+    }
+    #app .gallery-grid > .group, #app .gallery-grid img {
+        transition: none;
+        transform: none;
+        -webkit-user-drag: none;
+    }
+    #app .gallery-grid .aspect-video > .rounded-full { background-color: #080e20d9; }
+    #app .gallery-grid .aspect-video > .rounded-full.text-emerald-200 { background-color: #064535eb; }
+    #app .gallery-grid .aspect-video > .rounded-full.text-red-200 { background-color: #681d2deb; }
+    #app .gallery-grid .aspect-video > .rounded-full.text-indigo-200 { background-color: #312e81eb; }
+    #app .gallery-grid [class*='animate-'] { animation: none; transform: none; }
     #app {
         position: fixed; inset: var(--screen-top, 0px) 0 auto;
         height: var(--screen-height, 100dvh); max-height: none;

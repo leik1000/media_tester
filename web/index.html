@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <link rel="stylesheet" href="/static/mobile.css?v=20261230-1">
+    <link rel="stylesheet" href="/static/mobile.css?v=20261230-scroll2">
     <title>媒体测试工具</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -476,7 +476,7 @@
                     <div v-if="paginatedResults.length" class="gallery-grid grid grid-cols-5 gap-3">
                         <div v-for="item in paginatedResults" :key="item.id" role="button" tabindex="0" @keydown.enter.self="openPreview(item)" @keydown.space.prevent.self="openPreview(item)" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
                             <div class="relative aspect-video overflow-hidden bg-black/30">
-                                <img v-if="item.status === 'completed'" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
+                                <img v-if="item.status === 'completed'" :loading="mobile ? 'lazy' : 'eager'" :decoding="mobile ? 'async' : 'auto'" :draggable="!mobile" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
                                 <div v-else-if="item.status === 'error' || item.status === 'failed'" class="flex h-full w-full flex-col items-center justify-center bg-red-950/30 p-4 text-center">
                                     <svg class="mb-3 h-9 w-9 text-red-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"></path></svg>
                                     <p class="line-clamp-2 text-xs text-red-100">{{ item.error || '任务失败' }}</p>
