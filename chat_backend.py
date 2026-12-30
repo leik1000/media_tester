@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from functools import lru_cache
+import r2_storage as r2
 import hashlib
 import io
 import json
@@ -200,6 +202,10 @@ def init_chat_db() -> None:
     with closing(_db()) as conn:
         with conn:
             conn.executescript(_SCHEMA)
+            columns = {r['name'] for r in conn.execute('PRAGMA table_info(chat_attachments)')}
+            for name in ('gallery_task_id', 'gallery_preview', 'gallery_key', 'gallery_url'):
+                if name not in columns:
+                    conn.execute(f'ALTER TABLE chat_attachments ADD COLUMN {name} TEXT')
             if 'slot' not in {r['name'] for r in conn.execute('PRAGMA table_info(chat_creations)')}:
                 # Rebuild the original UNIQUE(message_id) table atomically, retaining card order.
                 conn.execute('BEGIN IMMEDIATE')
@@ -489,7 +495,7 @@ def attachment_file_path(attachment_id: str) -> Path:
 def _attachment_public(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
-        "url": f"/api/chat/uploads/{row['id']}",
+        "url": row.get('gallery_preview') or f"/api/chat/uploads/{row['id']}",
         "name": row.get("filename") or "image.jpg",
         "mime": row.get("mime") or "image/jpeg",
         "width": row.get("width"),
@@ -533,16 +539,18 @@ def store_message_attachments(
                     payload = bytes(compressed.get("bytes") or b"")
                     attachment_id = uuid.uuid4().hex
                     path = CHAT_UPLOAD_DIR / f"{attachment_id}.jpg"
-                    path.write_bytes(payload)
-                    written.append(path)
+                    if not item.get('gallery_task_id'):
+                        path.write_bytes(payload)
+                        written.append(path)
                     if item.get('original'):
                         written.append(path.with_suffix('.original'))
                         written[-1].write_bytes(item['original'])
                     filename = str(item.get("filename") or "image.jpg").strip()[:200] or "image.jpg"
                     conn.execute(
                         "INSERT INTO chat_attachments (id, conversation_id, message_id, filename, mime, width, height, "
-                        "size_bytes, original_size, original_mime, est_tokens, created_at) "
-                        "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "size_bytes, original_size, original_mime, est_tokens, created_at, "
+                        "gallery_task_id, gallery_preview, gallery_key, gallery_url) "
+                        "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             attachment_id,
                             conv_id,
@@ -555,6 +563,8 @@ def store_message_attachments(
                             str(compressed.get("original_mime") or ""),
                             int(compressed.get("est_tokens") or 0),
                             now,
+                            item.get('gallery_task_id'), item.get('gallery_preview'),
+                            item.get('gallery_key'), item.get('gallery_url'),
                         ),
                     )
                     row = conn.execute("SELECT * FROM chat_attachments WHERE id = ?", (attachment_id,)).fetchone()
@@ -1394,8 +1404,42 @@ async def _extract_memories(
     return added
 
 
+@lru_cache(maxsize=96)
+def gallery_preview_bytes(key: str, has_thumbnail: bool) -> bytes:
+    # Generated thumbnail keys are immutable. Cache only bounded model inputs, never originals.
+    with closing(r2.open_object(key)['Body']) as body:
+        data = body.read(MAX_IMAGE_ORIGINAL_BYTES + 1)
+    if not data or len(data) > MAX_IMAGE_ORIGINAL_BYTES:
+        raise ValueError('画廊图片不可用或过大')
+    if has_thumbnail and len(data) < 512 * 1024 and data.startswith(b'\xff\xd8'):
+        return data
+    return compress_chat_image(data, 'gallery.jpg', max_side=768, quality=85)['bytes']
+
+
+def gallery_attachment(task):
+    if not task or task.get('status') != 'completed' or task.get('type') != 'image' or not task.get('url'):
+        raise HTTPException(400, '请引用画廊中已完成的图片')
+    preview = task.get('thumbnailUrl') or task.get('thumbnail_url')
+    key = (task.get('thumbnail_object_key') or r2.key_from_url(preview)) if preview else None
+    if not key:
+        preview = None
+        key = task.get('object_key') or r2.key_from_url(r2.legacy_url(task['url']))
+    if not key:
+        raise HTTPException(400, '画廊图片没有可用的存储记录')
+    w, h = task.get('thumbnailWidth') or 480, task.get('thumbnailHeight') or 480
+    return dict(gallery_task_id=task['id'], gallery_url=task['url'], gallery_preview=preview, gallery_key=key,
+                filename=task.get('filename') or 'gallery.jpg',
+                compressed=dict(width=w, height=h, est_tokens=estimate_image_tokens(w, h)))
+
+
 def _image_data_url(att: dict[str, Any]) -> Optional[str]:
     """读取已压缩落盘的图片并转成 data URL（不把本地文件地址暴露给上游）。"""
+    if att.get('gallery_key'):
+        try:
+            preview = gallery_preview_bytes(att['gallery_key'], bool(att.get('gallery_preview')))
+        except Exception as exc:
+            raise ChatUpstreamError('画廊参考图读取失败，请稍后重试。') from exc
+        return 'data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii')
     try:
         path = attachment_file_path(str(att.get("id") or ""))
         if not path.is_file():
@@ -1440,6 +1484,10 @@ def build_upstream_history(
             data_url = _image_data_url(att)
             if not data_url:
                 continue
+            if att.get('gallery_key'):
+                size = len(data_url.split(',', 1)[1]) * 3 // 4
+                if size > remaining_bytes:
+                    continue
             chosen[str(att.get("id"))] = data_url
             remaining_images -= 1
             remaining_bytes -= size
@@ -1503,7 +1551,7 @@ async def prepare_chat_context(
     budget = int(settings.get("context_tokens") or DEFAULT_CHAT_SETTINGS["context_tokens"])
     history_image_limit = int(settings.get("image_history_count", 6) or 0)
     system_prompt = _compose_system_prompt(settings, str(conv.get("summary") or ""), memories)
-    conversation_messages = build_upstream_history(unsummarized, max_images=history_image_limit)
+    conversation_messages = await asyncio.to_thread(build_upstream_history, unsummarized, max_images=history_image_limit)
     total_tokens = estimate_tokens(system_prompt) + estimate_messages_tokens(unsummarized)
     summary_updated = False
     memories_added = 0
@@ -1547,7 +1595,7 @@ async def prepare_chat_context(
                 memories = list_memories(only_enabled=True)
             # 无论摘要是否成功，本轮只把保留的最近消息发给上游
             unsummarized = unsummarized[cut:]
-            conversation_messages = build_upstream_history(unsummarized, max_images=history_image_limit)
+            conversation_messages = await asyncio.to_thread(build_upstream_history, unsummarized, max_images=history_image_limit)
             system_prompt = _compose_system_prompt(settings, str(conv.get("summary") or ""), memories)
 
     upstream: list[dict[str, Any]] = []
@@ -1646,6 +1694,10 @@ def build_chat_router(read_config: Callable[[], dict], creations=None) -> APIRou
         row = get_attachment(attachment_id)
         if not row:
             raise HTTPException(status_code=404, detail="图片不存在")
+        if row.get('gallery_key'):
+            from fastapi.responses import Response
+            return Response(gallery_preview_bytes(row['gallery_key'], bool(row.get('gallery_preview'))),
+                            media_type='image/jpeg', headers={'Cache-Control':'private, max-age=86400'})
         try:
             path = attachment_file_path(row["id"])
         except ValueError as exc:
@@ -1700,6 +1752,7 @@ def build_chat_router(read_config: Callable[[], dict], creations=None) -> APIRou
                 raise HTTPException(status_code=400, detail="无效的表单数据") from exc
             try:
                 content = str(form.get("content") or "").strip()
+                gallery_ids = form.getlist('gallery_task_ids')
                 provider_field = str(form.get("provider") or "").strip()
                 model_field = str(form.get("model") or "").strip()
                 uploads = [item for item in form.getlist("files") if hasattr(item, "read")]
@@ -1724,11 +1777,14 @@ def build_chat_router(read_config: Callable[[], dict], creations=None) -> APIRou
         else:
             body = await _read_json_body(request)
             content = str(body.get("content") or "").strip()
+            gallery_ids = body.get('gallery_task_ids', [])
             provider_field = str(body.get("provider") or "").strip()
             model_field = str(body.get("model") or "").strip()
         mode = request.headers.get('x-creation-mode', 'off')
         use_tools = creations is not None and mode in ('confirm', 'auto')
-        if not content and not files_in:
+        if not isinstance(gallery_ids, list) or any(not isinstance(i, str) or not i or len(i)>128 for i in gallery_ids):
+            raise HTTPException(400, '画廊图片编号无效')
+        if not content and not files_in and not gallery_ids:
             raise HTTPException(status_code=400, detail="消息不能为空")
         if len(content) > MAX_MESSAGE_CHARS:
             raise HTTPException(status_code=400, detail=f"单条消息过长（最多 {MAX_MESSAGE_CHARS} 字符）")
@@ -1743,9 +1799,12 @@ def build_chat_router(read_config: Callable[[], dict], creations=None) -> APIRou
 
         settings = load_chat_settings()
         max_count = int(settings.get("image_max_count") or DEFAULT_CHAT_SETTINGS["image_max_count"])
-        if len(files_in) > max_count:
+        if len(files_in) + len(gallery_ids) > max_count:
             raise HTTPException(status_code=400, detail=f"每条消息最多支持 {max_count} 张图片")
         compressed_items: list[dict[str, Any]] = []
+        for task_id in gallery_ids:
+            task = creations.task(task_id, False) if creations else None
+            compressed_items.append(gallery_attachment(task))
         for data, filename in files_in:
             try:
                 compressed = await asyncio.to_thread(

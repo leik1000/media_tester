@@ -3351,7 +3351,8 @@ const app = createApp({
             closePreview();
             switchPage('chat');
             await Vue.nextTick();
-            await chatPanel.value.attachGalleryImage({ url: item.url, taskId: item.taskId || item.id, name: item.filename });
+            chatPanel.value.attachGalleryImage({ taskId: item.taskId || item.id, name: item.filename,
+                thumbnailUrl: item.thumbnailUrl || item.thumbnail_url });
         };
         const isSubmitting = ref(false);
         const currentLogs = ref([]);

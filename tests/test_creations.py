@@ -32,6 +32,31 @@ class CreationTests(ChatApiTestBase):
         self.assertEqual(events[-1]['type'], 'done', events)
         return next(e for e in events if e['type']=='creation')
 
+    async def test_gallery_reference_reuses_preview_and_original(self):
+        from io import BytesIO
+        from PIL import Image
+        thumb = BytesIO()
+        Image.new('RGB', (270,480)).save(thumb, 'WEBP')
+        thumb.seek(0)
+        task = dict(id='asset', status='completed', type='image', url='https://example.org/original.png',
+                    thumbnailUrl='https://example.org/thumb.webp', thumbnail_object_key='thumb.webp')
+        chat.gallery_preview_bytes.cache_clear()
+        self.addCleanup(chat.gallery_preview_bytes.cache_clear)
+        fake, calls = self.fake_stream(['ok'])
+        with patch.object(app.creations, 'task', return_value=task), patch.object(chat, 'stream_upstream_chat', fake), \
+                patch.object(chat.r2, 'open_object', return_value={'Body':thumb}) as read:
+            for body in [{'gallery_task_ids':['asset']}, {'content':'continue'}]:
+                r = await self.client.post(self.root+'/messages', json=body)
+                self.assertEqual(_sse_events(r.text)[-1]['type'], 'done', r.text)
+            read.assert_called_once_with('thumb.webp')
+            self.assertIn('data:image/jpeg;base64,', str(calls))
+        asset = app.creations.history(self.cid)[1]['图1']
+        self.assertEqual(app.creations.resolve(asset),task['url'])
+        self.assertFalse(chat.attachment_file_path(asset['attachment']).exists())
+        with patch.object(app.creations,'task',return_value=None):
+            r = await self.client.post(self.root+'/messages',json={'gallery_task_ids':['bad']})
+            self.assertEqual(r.status_code,400)
+
     async def test_serial_parallel_and_excess_calls_share_message_limit(self):
         for content, groups, expected in [('生成5张不同风格的动漫人物',[1,1,1,1,1],5),
                                            ('生成五张插画',[5],5), ('生成12张海报',[3,9],10),

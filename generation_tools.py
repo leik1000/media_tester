@@ -150,9 +150,10 @@ class CreationService:
 
     def history(self, cid):
         with closing(chat._db()) as db:
-            rows = db.execute('''SELECT id,message_id,'upload' AS kind,NULL params,NULL task_id,NULL claimed_at,0 source,rowid seq
+            rows = db.execute('''SELECT id,message_id,'upload' AS kind,NULL params,NULL task_id,NULL claimed_at,0 source,rowid seq,
+                gallery_url,gallery_preview
                 FROM chat_attachments WHERE conversation_id=? AND message_id IS NOT NULL
-                UNION ALL SELECT id,message_id,kind,params,task_id,claimed_at,1 source,slot seq FROM chat_creations
+                UNION ALL SELECT id,message_id,kind,params,task_id,claimed_at,1 source,slot seq,NULL,NULL FROM chat_creations
                 WHERE conversation_id=? ORDER BY message_id,source,seq''', (cid, cid)).fetchall()
         cards, assets, index = [], {}, []
         images = videos = 0
@@ -165,7 +166,8 @@ class CreationService:
                 images += 1
                 label = f'图{images}'
             if kind == 'upload':
-                assets[label] = {'attachment': row['id'], 'preview': '/api/chat/uploads/' + row['id']}
+                assets[label] = {'attachment': row['id'], 'url': row['gallery_url'],
+                                 'preview': row['gallery_preview'] or '/api/chat/uploads/' + row['id']}
                 index.append([label, '上传', row['message_id']])
                 continue
             task = self.task(row['task_id'], False) if row['task_id'] else None
