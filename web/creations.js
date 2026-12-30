@@ -114,14 +114,15 @@ window.CreationTray = {
             <strong>创作默认值</strong>
             <div class="ct-fields"><label v-for="k in ['image','video']" style="display:flex;align-items:center;min-height:36px"><input type="checkbox" v-model="prefs[k+'_enabled']">启用{{k==='image'?'图片':'视频'}}生成</label></div>
             <label v-for="kind in ['image','video']">{{kind==='image'?'图片':'视频'}}模型
-                <select v-model="prefs[kind]"><option value="">跟随生成页或可用模型</option><option v-for="m in catalog[kind]" :value="m">{{m}}</option></select>
+                <select v-model="prefs[kind]"><option value="">{{kind==='image'?'默认 · gpt-image-2.6-sunburst':'跟随生成页或可用模型'}}</option><option v-for="m in catalog[kind]" :value="m">{{m}}</option></select>
             </label>
             <div class="ct-fields">
                 <label>图片尺寸<select v-model="prefs.image_size"><option v-for="s in ['1K','2K','4K']">{{s}}</option></select></label>
-                <label>图片比例<select v-model="prefs.aspect_ratio"><option v-for="s in ['1:1','16:9','9:16','4:3','3:4','3:2','2:3','4:5','21:9']">{{s}}</option></select></label>
+                <label>图片比例<select v-model="prefs.aspect_ratio"><option value="subject">按题材自动</option><option v-for="s in ['1:1','16:9','9:16','4:3','3:4','3:2','2:3','4:5','21:9']">{{s}}</option></select></label>
                 <label>视频秒数<input type="number" min="1" max="45" v-model.number="prefs.duration"></label>
                 <label>提示词<select v-model="prefs.optimize"><option value="original">原文</option><option value="smart">智能优化</option><option value="pro">专业优化</option></select></label>
             </div>
+            <small v-if="prefs.aspect_ratio==='subject'">人像默认 9:16，风景、海报等默认 16:9。对话中指定的比例优先。</small>
             <small>仅可使用已配置密钥的模型。自动生成会直接提交，每轮最多一项。</small>
         </div>
         <div v-if="panel==='cards'" class="ct-box">

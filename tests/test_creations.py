@@ -74,6 +74,20 @@ class CreationTests(ChatApiTestBase):
         self.assertEqual(len(calls), 1)
         self.assertFalse(app.creations.history(self.cid)[0])
 
+    async def test_image_defaults_and_explicit_overrides(self):
+        root = app.read_saved_config()
+        root['config'].update(gptImage2ApiKey='other', creation={'image_size':'1K','aspect_ratio':'1:1'})
+        root['image'] = {'model':'gpt-image-2'}
+        app.write_saved_config(root)
+        for prompt, subject, expected in [('海边写真',None,'9:16'), ('山水风景',None,'16:9'),
+                                          ('人物写真海报','poster','16:9'), ('studio shot','portrait','9:16')]:
+            await self.propose(prompt=prompt, subject=subject)
+            p = app.creations.history(self.cid)[0][-1]['params']
+            self.assertEqual((p['model'],p['image_size'],p['aspect_ratio']), ('gpt-image-2.6-sunburst','2K',expected))
+        await self.propose(subject='portrait',model='gpt-image-2',image_size='4K',aspect_ratio='1:1')
+        p = app.creations.history(self.cid)[0][-1]['params']
+        self.assertEqual((p['model'],p['image_size'],p['aspect_ratio']), ('gpt-image-2','4K','1:1'))
+
     async def test_video_options_and_reference_limits(self):
         available = app.creations.preferences()[1]
         for n in (0,1,2,3):

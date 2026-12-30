@@ -3451,7 +3451,7 @@ const app = createApp({
             enableProxy: true,
             proxyUrl: 'http://127.0.0.1:10808',
             gptImage2ApiKey: '',
-            creation: { image: '', video: '', image_enabled: true, video_enabled: true, image_size: '1K', aspect_ratio: '1:1', duration: 5, optimize: 'smart' },
+            creation: { imageDefaultsVersion: 2, image: '', video: '', image_enabled: true, video_enabled: true, image_size: '2K', aspect_ratio: 'subject', duration: 5, optimize: 'smart' },
             gptImage25FlareApiKey: '',
             gptImage25SunburstApiKey: '',
             gptImage25FlareMaxApiKey: '',
@@ -3968,7 +3968,13 @@ const app = createApp({
 
         const applySavedConfig = (savedData) => {
             const savedConfig = savedData.config || {};
-            Object.keys(config).filter(key => key !== 'videoApiKeys' && key !== 'chatProviders').forEach(key => {
+            const prefs = { ...savedConfig.creation };
+            if (prefs.imageDefaultsVersion !== 2) {
+                if (prefs.image_size === '1K') delete prefs.image_size;
+                if (prefs.aspect_ratio === '1:1') delete prefs.aspect_ratio;
+            }
+            Object.assign(config.creation, prefs, { imageDefaultsVersion: 2 });
+            Object.keys(config).filter(key => !['videoApiKeys','chatProviders','creation'].includes(key)).forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(savedConfig, key)) {
                     config[key] = savedConfig[key];
                 }

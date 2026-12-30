@@ -13,11 +13,14 @@ from starlette.datastructures import FormData
 import chat_backend as chat
 
 MODELS = json.loads(Path(__file__).with_name('creation_models.json').read_text('utf8'))
+DEFAULT_IMAGE_MODEL = 'gpt-image-2.6-sunburst'
 TEXT = {'type': 'string'}
 FIELDS = dict(prompt=TEXT, model=TEXT, aspect_ratio=TEXT,
               references={'type': 'array', 'items': TEXT, 'description': '按顺序列出本会话的图编号，如 ["图1"]；不用 URL'})
 PARAMS = {
-    'image': dict(FIELDS, image_size=TEXT, quality=TEXT),
+    'image': dict(FIELDS, image_size=TEXT, quality=TEXT,
+                  subject={'type':'string', 'enum':['portrait','landscape','poster','other'],
+                           'description':'按作品主要用途分类。人物写真为 portrait，含人物的海报仍为 poster。'}),
     'video': dict(FIELDS, resolution=TEXT, duration={'type': 'integer'},
                   frames={'type': 'boolean', 'description': '首帧或首尾帧为 true，普通参考图为 false'}),
 }
@@ -47,6 +50,15 @@ def choose(value, allowed, default, name):
     raise ValueError(f'{name}不支持 {value}，可选：{allowed or "自动"}')
 
 
+def image_ratio(subject, prompt):
+    if subject:
+        return '9:16' if subject == 'portrait' else '16:9'
+    if re.search(r'海报|横幅|\b(?:poster|banner)\b', prompt, re.I):
+        return '16:9'
+    portrait = re.search(r'人像|肖像|写真|自拍|半身照|全身照|证件照|人物特写|模特|女孩|男孩|女生|男生|少女|女士|男子|女人|男人|\b(?:portrait|headshot|selfie|woman|man|girl|boy)\b', prompt, re.I)
+    return '9:16' if portrait else '16:9'
+
+
 def normalize(kind, args, assets, available, defaults):
     if not isinstance(args, dict) or set(args) - PARAMS[kind].keys():
         raise ValueError('生成参数不正确')
@@ -54,7 +66,7 @@ def normalize(kind, args, assets, available, defaults):
     refs = args.get('references', [])
     if not isinstance(refs, list) or any(not isinstance(r, str) or r not in assets for r in refs):
         raise ValueError('请使用本会话中已完成的图片编号')
-    model = args.get('model') or defaults.get(kind) or next(iter(available[kind]), '')
+    model = args.get('model') or defaults.get(kind) or (DEFAULT_IMAGE_MODEL if kind == 'image' else next(iter(available[kind]), ''))
     if model not in available[kind]:
         raise ValueError('请在系统配置中为所选模型设置密钥，或更换模型')
     cap = MODELS[kind][model]
@@ -64,8 +76,11 @@ def normalize(kind, args, assets, available, defaults):
     if kind == 'image':
         if len(refs) > cap.get('maxRefs', 8):
             raise ValueError('参考图数量超过模型限制')
-        p['aspect_ratio'] = choose(args.get('aspect_ratio'), cap['ratios'], defaults.get('aspect_ratio', '1:1'), '比例')
-        p['image_size'] = choose(args.get('image_size'), cap['sizes'], defaults.get('image_size', '1K'), '尺寸')
+        ratio = defaults.get('aspect_ratio')
+        if not ratio or ratio == 'subject':
+            ratio = image_ratio(args.get('subject'), prompt)
+        p['aspect_ratio'] = choose(args.get('aspect_ratio'), cap['ratios'], ratio, '比例')
+        p['image_size'] = choose(args.get('image_size'), cap['sizes'], defaults.get('image_size', '2K'), '尺寸')
         if cap.get('supportsQuality'):
             p['quality'] = choose(args.get('quality'), cap.get('qualities', ['low','medium','high']), 'medium', '质量')
         elif args.get('quality'):
@@ -107,7 +122,12 @@ class CreationService:
         prefs = cfg.get('creation') or {}
         defaults = {k: next((m for m in (prefs.get(k), (root.get(k) or {}).get('model')) if m in names),
                             next(iter(names), '')) for k, names in available.items()}
-        for k in ('aspect_ratio', 'image_size', 'duration', 'optimize'):
+        # Previous clients saved 1K/1:1 automatically, even if the user never opened settings.
+        modern = prefs.get('imageDefaultsVersion') == 2
+        defaults['image'] = prefs.get('image') or DEFAULT_IMAGE_MODEL
+        defaults['image_size'] = prefs.get('image_size') if modern or prefs.get('image_size') in ('2K','4K') else '2K'
+        defaults['aspect_ratio'] = prefs.get('aspect_ratio') if modern or prefs.get('aspect_ratio') not in (None,'','1:1') else 'subject'
+        for k in ('duration', 'optimize'):
             if prefs.get(k):
                 defaults[k] = prefs[k]
         for kind in available:
@@ -171,6 +191,8 @@ class CreationService:
                 '编辑或转视频必须引用图编号，按顺序列出；上传的第三列为消息ID。仅上传和completed图片可引用。'
                 'optimize为original时严格照抄提示词，smart时适度优化，pro时针对模型优化；遵守用户原文要求。'
                 '生成只可选可用列表中的模型。没有可用模型请提示配置密钥或启用对应工具。'
+                '图片生成请填写subject分类。仅在用户明确指定时填写model、image_size、aspect_ratio，否则省略这些字段由系统应用默认值。'
+                'subject比例策略：人像写真9:16，风景、海报及其他16:9。用户明确要求横屏、竖屏或方图时分别使用16:9、9:16、1:1。'
                 '模式、当前消息ID、可用模型、默认值、近期素材：' + json.dumps([mode, mid, available, defaults, index[-40:]], ensure_ascii=False))
             history = list(messages)
             if history and history[0]['role'] == 'system':
