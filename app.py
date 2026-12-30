@@ -1,4 +1,6 @@
 import uuid
+import asyncio
+import os
 import hashlib
 import hmac
 import json
@@ -9,7 +11,7 @@ import secrets
 import sqlite3
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any
@@ -27,7 +29,20 @@ import chat_backend
 from tests import run_gemini_image_check as image_runner
 from tests import run_video_availability_check as video_runner
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_app):
+    # This deployment runs one Uvicorn worker. Reconcile before accepting new tasks.
+    await asyncio.to_thread(reconcile_interrupted_tasks)
+    monitor = asyncio.create_task(monitor_task_deadlines())
+    try:
+        yield
+    finally:
+        monitor.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor
+
+
+app = FastAPI(lifespan=lifespan)
 
 # Mount static files for the web UI
 app.mount("/static", StaticFiles(directory="web"), name="static")
@@ -40,6 +55,11 @@ SESSION_COOKIE = "media_tester_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
 THUMBNAIL_SIZE = (480, 270)
 REFERENCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
+ACTIVE_TASK_STATUSES = {"pending", "running"}
+TASK_TIMEOUT_SECONDS = {
+    "image": max(60, int(os.environ.get("IMAGE_TASK_TIMEOUT_SECONDS", "1200"))),
+    "video": max(60, int(os.environ.get("VIDEO_TASK_TIMEOUT_SECONDS", "3600"))),
+}
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -131,7 +151,8 @@ def init_config_db() -> None:
         if "thumbnail_filename" not in columns:
             conn.execute("ALTER TABLE media_tasks ADD COLUMN thumbnail_filename TEXT")
         for column, kind in (("object_key", "TEXT"), ("thumbnail_object_key", "TEXT"),
-                             ("content_type", "TEXT"), ("size", "INTEGER"), ("sha256", "TEXT")):
+                             ("content_type", "TEXT"), ("size", "INTEGER"), ("sha256", "TEXT"),
+                             ("deadline_at", "REAL")):
             if column not in columns:
                 conn.execute(f"ALTER TABLE media_tasks ADD COLUMN {column} {kind}")
         # Apply to existing databases as well as fresh installations.
@@ -468,8 +489,8 @@ def db_create_task(task_id: str, task_type: str, settings: dict[str, Any]) -> No
         conn.execute(
             """
             INSERT INTO media_tasks (
-                id, type, status, model, prompt, meta, logs, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                id, type, status, model, prompt, meta, logs, created_at, deadline_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task_id,
@@ -480,11 +501,12 @@ def db_create_task(task_id: str, task_type: str, settings: dict[str, Any]) -> No
                 task_meta(task_type, settings),
                 "[]",
                 now,
+                time.time() + TASK_TIMEOUT_SECONDS[task_type],
             ),
         )
 
 
-def db_update_task(task_id: str, **fields: Any) -> None:
+def db_update_task(task_id: str, *, only_active: bool = False, **fields: Any) -> bool:
     allowed = {
         "remote_task_id", "status", "request_payload", "logs", "error", "raw",
         "local_url", "remote_url", "filename", "thumbnail_url",
@@ -503,20 +525,37 @@ def db_update_task(task_id: str, **fields: Any) -> None:
         updates.append(f"{key} = ?")
         values.append(value)
     if not updates:
-        return
+        return False
     values.append(task_id)
     with config_connection() as conn:
-        conn.execute(f"UPDATE media_tasks SET {', '.join(updates)} WHERE id = ?", values)
+        guard = " AND status IN ('pending', 'running')" if only_active else ""
+        return conn.execute(f"UPDATE media_tasks SET {', '.join(updates)} WHERE id = ?{guard}", values).rowcount == 1
+
+
+class TaskTrackingEnded(Exception):
+    """The persisted task is already terminal; late callbacks must not change it."""
+
+
+def update_active_task(task_id: str, **fields: Any) -> None:
+    if not db_update_task(task_id, only_active=True, **fields):
+        raise TaskTrackingEnded(task_id)
+
+
+def check_task_active(task_id: str) -> None:
+    with config_connection() as conn:
+        row = conn.execute("SELECT status FROM media_tasks WHERE id = ?", (task_id,)).fetchone()
+    if not row or row[0] not in ACTIVE_TASK_STATUSES:
+        raise TaskTrackingEnded(task_id)
 
 
 def db_mark_started(task_id: str, store: dict[str, Any]) -> None:
     started_at = now_label()
     store["started_at"] = started_at
     store["started_ts"] = time.time()
-    db_update_task(task_id, status="running", started_at=started_at, logs=store.get("logs") or [])
+    update_active_task(task_id, status="running", started_at=started_at, logs=store.get("logs") or [])
 
 
-def db_mark_finished(task_id: str, store: dict[str, Any], status: str) -> None:
+def db_mark_finished(task_id: str, store: dict[str, Any], status: str, **asset_fields: Any) -> None:
     finished_at = now_label()
     duration = None
     started_ts = store.get("started_ts")
@@ -526,15 +565,97 @@ def db_mark_finished(task_id: str, store: dict[str, Any], status: str) -> None:
     store["duration_seconds"] = duration
     db_update_task(
         task_id,
+        only_active=True,
         status=status,
         finished_at=finished_at,
         duration_seconds=duration,
         logs=store.get("logs") or [],
         error=store.get("error"),
         raw=store.get("raw"),
+        **asset_fields,
     )
     # Evict only after the terminal state has been committed successfully.
     tasks_store.pop(task_id, None)
+
+
+def end_task_tracking(task_id: str, reason: str) -> bool:
+    """Commit a terminal state atomically; preserve logs, assets and remote task IDs."""
+    with config_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status, logs FROM media_tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "任务不存在")
+        if row[0] not in ACTIVE_TASK_STATUSES:
+            return False
+        logs = json_loads(row[1], [])
+        logs.append(f"[系统] {reason}")
+        conn.execute(
+            "UPDATE media_tasks SET status = 'error', error = ?, logs = ?, finished_at = ? "
+            "WHERE id = ? AND status IN ('pending', 'running')",
+            (reason, json_dumps(logs), now_label(), task_id),
+        )
+    tasks_store.pop(task_id, None)
+    return True
+
+
+def reconcile_interrupted_tasks() -> None:
+    """Recover legacy saved assets; close tasks whose single-process executor was lost."""
+    with config_connection() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT id, local_url, object_key, logs FROM media_tasks WHERE status IN ('pending', 'running')"
+        ).fetchall()
+    for row in rows:
+        try:
+            info = None
+            url = row["local_url"]
+            key = row["object_key"]
+            if url:
+                try:
+                    if url.startswith('/downloads/'):
+                        url = r2.legacy_url(url)
+                    key = key or r2.key_from_url(url)
+                    if key:
+                        info = r2.head(key)
+                except Exception:
+                    logging.exception("Could not verify interrupted task asset: %s", row["id"])
+            if info and int(info.get("ContentLength", 0)) > 0:
+                logs = json_loads(row["logs"], [])
+                logs.append("[系统] 启动恢复：已核实 R2 资产存在，恢复为完成。历史实际完成时间和耗时未知。")
+                db_update_task(
+                    row["id"], only_active=True, status="completed", error=None, logs=logs,
+                    local_url=url, object_key=key, content_type=info.get("ContentType"),
+                    size=info.get("ContentLength"), finished_at=now_label(), duration_seconds=None,
+                )
+            else:
+                reason = "服务重启后，原任务执行已中断，已结束本地跟踪。"
+                if row["local_url"]:
+                    reason += "已有资产地址已保留，但本次未能验证，请检查日志和资产。"
+                end_task_tracking(row["id"], reason)
+        except Exception:
+            logging.exception("Failed to reconcile interrupted task: %s", row["id"])
+
+
+def expire_overdue_tasks() -> None:
+    with config_connection() as conn:
+        ids = [row[0] for row in conn.execute(
+            "SELECT id FROM media_tasks WHERE status IN ('pending', 'running') AND deadline_at <= ?",
+            (time.time(),),
+        ).fetchall()]
+    for task_id in ids:
+        end_task_tracking(task_id, "任务超过总时限，已结束本地跟踪；上游任务未必已取消。")
+
+
+async def monitor_task_deadlines() -> None:
+    while True:
+        try:
+            # Do not share Starlette's thread limiter with long-running generation calls.
+            await asyncio.to_thread(expire_overdue_tasks)
+        except Exception:
+            logging.exception("Task deadline monitor failed; will retry")
+        await asyncio.sleep(15)
 
 
 def db_task_to_client(row: sqlite3.Row, include_detail: bool = True) -> dict[str, Any]:
@@ -989,43 +1110,44 @@ def download_task_asset(task_id: str):
 
 
 def run_image_task(internal_task_id: str, settings: dict):
-    store = tasks_store[internal_task_id]
+    store = tasks_store.get(internal_task_id)
+    if store is None:
+        return
     store["status"] = "running"
     store["logs"].append("图片请求已开始。")
     try:
         db_mark_started(internal_task_id, store)
         payload = image_runner.build_payload(settings)
         store["request_payload"] = summarize_task_data(payload)
-        db_update_task(internal_task_id, request_payload=store["request_payload"])
+        update_active_task(internal_task_id, request_payload=store["request_payload"])
         store["logs"].append("图片请求参数已构建。")
-        db_update_task(internal_task_id, logs=store["logs"])
+        update_active_task(internal_task_id, logs=store["logs"])
         data = image_runner.create_image(settings, payload)
         del payload
         store["logs"].append("已收到图片响应。")
-        db_update_task(internal_task_id, logs=store["logs"])
+        update_active_task(internal_task_id, logs=store["logs"])
         image_bytes, mime_type = image_runner.extract_inline_image(data, proxies=settings.get("proxies"))
+        check_task_active(internal_task_id)
         asset = save_image_asset(image_bytes, mime_type, settings)
         del image_bytes
         store["logs"].append(f"已保存到 R2：{asset['filename']}。")
 
-        store["status"] = "completed"
         store["image_url"] = asset["url"]
         store["asset"] = asset
         store["thumbnail_url"] = asset.get("thumbnail_url")
         store["raw"] = summarize_task_data(data)
         del data
-        db_update_task(
-            internal_task_id,
+        db_mark_finished(
+            internal_task_id, store, "completed",
             local_url=asset["url"],
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
             **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
-            logs=store["logs"],
         )
-        db_mark_finished(internal_task_id, store, "completed")
+    except TaskTrackingEnded:
+        tasks_store.pop(internal_task_id, None)
     except Exception as e:
-        store["status"] = "error"
         store["error"] = str(e)
         store["logs"].append(f"错误：{str(e)}")
         db_mark_finished(internal_task_id, store, "error")
@@ -1095,7 +1217,9 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
     return {"internal_task_id": internal_task_id}
 
 def run_video_task(internal_task_id: str, settings: dict):
-    store = tasks_store[internal_task_id]
+    store = tasks_store.get(internal_task_id)
+    if store is None:
+        return
     store["status"] = "running"
     store["logs"].append("视频请求已开始。")
     try:
@@ -1103,20 +1227,23 @@ def run_video_task(internal_task_id: str, settings: dict):
         payload = video_runner.build_payload(settings)
         store["request_payload"] = summarize_task_data(payload)
         store["logs"].append("视频请求参数已构建。")
-        db_update_task(internal_task_id, request_payload=store["request_payload"], logs=store["logs"])
+        update_active_task(internal_task_id, request_payload=store["request_payload"], logs=store["logs"])
         create_data = video_runner.create_task(settings, payload)
         del payload
         api_task_id = video_runner.extract_task_id(create_data)
         store["api_task_id"] = api_task_id
         store["logs"].append(f"远程任务 ID：{api_task_id}")
-        db_update_task(internal_task_id, remote_task_id=api_task_id, logs=store["logs"])
+        # Keep a late upstream ID for diagnostics even when tracking has just ended.
+        db_update_task(internal_task_id, remote_task_id=api_task_id)
+        update_active_task(internal_task_id, logs=store["logs"])
         
-        result = video_runner.poll_task(settings, api_task_id)
+        poll_settings = {**settings, "check_active": lambda: check_task_active(internal_task_id)}
+        result = video_runner.poll_task(poll_settings, api_task_id)
+        check_task_active(internal_task_id)
         status = str(result.get("status") or "").strip().lower()
         
         if status != "completed":
             message = video_runner.extract_error_message(result) or "视频任务失败。"
-            store["status"] = "failed"
             store["error"] = message
             store["raw"] = summarize_task_data(result)
             store["logs"].append(f"错误：{message}")
@@ -1125,29 +1252,26 @@ def run_video_task(internal_task_id: str, settings: dict):
              
         media_url = video_runner.resolve_media_url(result)
         store["logs"].append("正在流式转存视频到 R2。")
-        db_update_task(internal_task_id, logs=store["logs"])
+        update_active_task(internal_task_id, logs=store["logs"])
         asset = save_video_asset(media_url, settings)
         store["logs"].append(f"已保存到 R2：{asset['filename']}。")
-        store["status"] = "completed"
         store["media_url"] = asset["url"]
         store["remote_url"] = media_url
         store["asset"] = asset
         store["thumbnail_url"] = asset.get("thumbnail_url")
         store["raw"] = summarize_task_data(result)
-        db_update_task(
-            internal_task_id,
+        db_mark_finished(
+            internal_task_id, store, "completed",
             local_url=asset["url"],
             remote_url=media_url,
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
             **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
-            logs=store["logs"],
         )
-        db_mark_finished(internal_task_id, store, "completed")
-        
+    except TaskTrackingEnded:
+        tasks_store.pop(internal_task_id, None)
     except Exception as e:
-        store["status"] = "error"
         store["error"] = str(e)
         store["logs"].append(f"错误：{str(e)}")
         db_mark_finished(internal_task_id, store, "error")
@@ -1296,6 +1420,14 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
 
     background_tasks.add_task(run_video_task, internal_task_id, settings)
     return {"internal_task_id": internal_task_id}
+
+
+@app.post("/api/task/{internal_task_id}/end-tracking")
+def end_tracking(internal_task_id: str):
+    changed = end_task_tracking(
+        internal_task_id, "用户手动结束跟踪；仅结束本地跟踪，不代表上游任务已取消或停止计费。"
+    )
+    return {"changed": changed, "task": db_get_task(internal_task_id, include_detail=False)}
 
 
 @app.get("/api/task/{internal_task_id}")

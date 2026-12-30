@@ -122,6 +122,24 @@ docker compose up -d --build
 
 Then open `http://server-ip:5800`.
 
+### Task lifecycle and stuck previews
+
+- Generating previews stay visible across gallery filters. **结束跟踪** ends local tracking,
+  records the reason under **报错**, and stops browser polling; it does not cancel or refund
+  an upstream generation. The original logs, remote task ID and any asset links are retained.
+- Task status and final asset metadata are committed together. Late responses cannot overwrite
+  an already ended task. Video polling also checks whether local tracking has ended.
+- A watchdog checks total deadlines every 15 seconds: images default to 20 minutes, videos
+  to 60 minutes (including submission, polling and storage). Override with
+  `IMAGE_TASK_TIMEOUT_SECONDS` / `VIDEO_TASK_TIMEOUT_SECONDS` in the server environment.
+- On startup, interrupted tasks are reconciled before accepting requests. Existing R2 assets
+  are checked and restored to completed; other interrupted tasks become errors with an explanation.
+  Remote video IDs are retained for result recovery; startup does not automatically resubmit or
+  recover upstream video jobs.
+- Run **one Uvicorn worker / one app container per database**, as in the supplied Dockerfile.
+  Startup reconciliation assumes that an earlier executor has stopped; multiple workers sharing
+  this SQLite database would require execution ownership/leases first.
+
 Generated images, videos, thumbnails, and reference images/video/audio are stored
 in Cloudflare R2. Images and image edits use memory buffers; videos are streamed
 to multipart uploads with bounded memory. Video thumbnail extraction reads the

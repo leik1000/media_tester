@@ -414,6 +414,8 @@ def poll_task(settings: dict[str, Any], task_id: str) -> dict[str, Any]:
     poll_count = 0
     headers = build_headers(str(settings.get("api_key") or ""))
     while True:
+        if callable(settings.get("check_active")):
+            settings["check_active"]()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError(f"task {task_id} timed out after {settings['timeout']}s")
@@ -429,7 +431,7 @@ def poll_task(settings: dict[str, Any], task_id: str) -> dict[str, Any]:
         )
         status = str(data.get("status") or "").strip().lower()
         print(f"[poll #{poll_count}] status={status or 'unknown'}")
-        if status in {"completed", "failed"}:
+        if status in {"completed", "failed", "error", "cancelled", "canceled"}:
             return data
         time.sleep(min(float(settings["poll_interval"]), max(0, deadline - time.monotonic())))
 

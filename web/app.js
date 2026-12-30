@@ -3337,6 +3337,8 @@ const app = createApp({
         const galleryLoading = ref(false);
         const galleryError = ref('');
         const submissionError = ref('');
+        const taskActionError = ref('');
+        const endingTasks = reactive(new Set());
         let galleryRequestId = 0;
         const trackedTasks = reactive(new Map());
         const galleryEmptyText = computed(() => ({
@@ -4659,12 +4661,47 @@ const app = createApp({
             }
         };
 
+        const endTaskTracking = async (item) => {
+            const taskId = item.taskId || (item.status !== 'starting' ? item.id : null);
+            if (!taskId || endingTasks.has(taskId)) return;
+            endingTasks.add(taskId);
+            taskActionError.value = '';
+            const resultId = item.id;
+            try {
+                const res = await fetch(`/api/task/${encodeURIComponent(taskId)}/end-tracking`, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || data.message || '结束跟踪失败');
+                clearInterval(activePolls.get(taskId));
+                activePolls.delete(taskId);
+                updateResult(resultId, data.task);
+                trackedTasks.delete(resultId);
+                await loadPersistedTasks(currentPage.value);
+            } catch (error) {
+                taskActionError.value = error.message || '结束跟踪失败，请重试';
+            } finally {
+                endingTasks.delete(taskId);
+            }
+        };
+
         const pollTask = (taskId, resultId) => {
             if (activePolls.has(taskId)) return;
+            let polling = false;
             const pollInterval = setInterval(async () => {
+                if (polling) return;
+                polling = true;
                 try {
                     const res = await fetch(`/api/task/${taskId}`);
                     const data = await res.json();
+                    // An in-flight response must not resurrect a manually ended task.
+                    if (activePolls.get(taskId) !== pollInterval) return;
+                    if (res.status === 404) {
+                        clearInterval(pollInterval);
+                        activePolls.delete(taskId);
+                        trackedTasks.delete(resultId);
+                        results.value = results.value.filter(item => item.id !== resultId && item.taskId !== taskId);
+                        await loadPersistedTasks(currentPage.value);
+                        return;
+                    }
                     if (!res.ok) throw new Error(data.message || '任务状态查询失败');
 
                     const item = trackedTasks.get(resultId) || results.value.find(result => result.id === resultId);
@@ -4719,6 +4756,8 @@ const app = createApp({
                     }
                 } catch (e) {
                     console.error('轮询失败', e);
+                } finally {
+                    polling = false;
                 }
             }, 2000);
             activePolls.set(taskId, pollInterval);
@@ -4740,7 +4779,7 @@ const app = createApp({
             onResultDragStart, onReferenceDrop,
             previewDragOut, onPreviewImageDragStart, onPreviewImageDragEnd, previewImageScale,
             referenceImages, addReferenceFiles, addReferenceUrls, removeReference, importReference,
-            results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, galleryFilters, galleryLoading, galleryError, galleryEmptyText, submissionError, selectedResult, previewImageStyle, showLogs, showSystemConfig,
+            results, paginatedResults, currentPage, totalPages, totalItems, galleryFilter, galleryFilters, galleryLoading, galleryError, galleryEmptyText, submissionError, taskActionError, endingTasks, endTaskTracking, isActiveTask, selectedResult, previewImageStyle, showLogs, showSystemConfig,
             openPreview, closePreview, toggleLogs, closeLogs, openSystemConfig, closeSystemConfig, saveSystemConfig, refreshTaskList, setGalleryFilter,
             onPreviewImageWheel, startPreviewImageDrag, movePreviewImageDrag, endPreviewImageDrag,
             logout, updateAuth,

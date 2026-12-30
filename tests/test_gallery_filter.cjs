@@ -9,6 +9,7 @@ function boot(savedFilter) {
     let respond = async () => ({ tasks: [], total: 0, page: 1, total_pages: 1 });
     const storage = new Map(savedFilter ? [['media-tester.gallery-filter', savedFilter]] : []);
     const intervals = new Map();
+    let intervalId = 0;
     const requests = [];
     const fetch = async (url) => {
         requests.push(url);
@@ -27,7 +28,7 @@ function boot(savedFilter) {
         document: { querySelector: () => null },
         localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
         fetch, URLSearchParams, console, FormData,
-        setInterval(callback) { const id = intervals.size + 1; intervals.set(id, callback); return id; },
+        setInterval(callback) { const id = ++intervalId; intervals.set(id, callback); return id; },
         clearInterval: id => intervals.delete(id),
         setTimeout() {}, clearTimeout() {},
     };
@@ -115,4 +116,43 @@ test('active previews are pinned once and survive pagination and list loading', 
     resolve({ tasks: [], active_tasks: [{ id: 'active', type: 'video', status: 'running' }], total: 0, page: 1, total_pages: 1 });
     await loading;
     assert.equal(harness.state.paginatedResults.value.length, 1);
+});
+
+test('manual end removes the preview and ignores an in-flight running response', async () => {
+    const harness = boot();
+    let ended = false;
+    let resolvePoll;
+    harness.respond(async url => {
+        if (url.endsWith('/end-tracking')) {
+            ended = true;
+            return { changed: true, task: { id: 'task', taskId: 'task', type: 'video', status: 'error', error: 'manual' } };
+        }
+        if (url.startsWith('/api/task/')) return new Promise(resolve => { resolvePoll = resolve; });
+        return { tasks: [], active_tasks: ended ? [] : [{ id: 'task', type: 'video', status: 'running' }], total: 0, page: 1, total_pages: 1 };
+    });
+    await harness.state.refreshTaskList();
+    const poll = [...harness.intervals.values()][0]();
+    const item = harness.state.paginatedResults.value[0];
+    await harness.state.endTaskTracking(item);
+    assert.equal(harness.intervals.size, 0);
+    assert.equal(harness.state.paginatedResults.value.length, 0);
+    resolvePoll({ status: 'running' });
+    await poll;
+    assert.equal(harness.state.paginatedResults.value.length, 0);
+    assert.equal(harness.state.isLoading.value, false);
+    assert.equal(harness.state.endingTasks.size, 0);
+});
+
+test('a failed end request keeps the active preview and permits retry', async () => {
+    const harness = boot();
+    harness.respond(async url => {
+        if (url.endsWith('/end-tracking')) throw new Error('network unavailable');
+        return { tasks: [], active_tasks: [{ id: 'task', type: 'image', status: 'running' }], total: 0, page: 1, total_pages: 1 };
+    });
+    await harness.state.refreshTaskList();
+    await harness.state.endTaskTracking(harness.state.paginatedResults.value[0]);
+    assert.equal(harness.state.paginatedResults.value.length, 1);
+    assert.equal(harness.intervals.size, 1);
+    assert.equal(harness.state.endingTasks.size, 0);
+    assert.match(harness.state.taskActionError.value, /network unavailable/);
 });

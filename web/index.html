@@ -448,6 +448,7 @@
 
                     <p v-if="isLoading" class="mb-3 text-xs text-indigo-200" role="status">生成中的任务始终显示在顶部，完成后按当前筛选更新。可打开日志查看进度。</p>
                     <p v-if="submissionError" class="mb-3 text-xs text-red-300" role="alert">{{ submissionError }}</p>
+                    <p v-if="taskActionError" class="mb-3 text-xs text-red-300" role="alert">{{ taskActionError }}</p>
                     <p v-if="galleryError" class="mb-3 text-xs text-red-300" role="alert">{{ galleryError }}，请点击刷新重试。</p>
                     <p v-if="galleryLoading" class="mb-3 text-xs text-gray-400" role="status">正在加载…</p>
 
@@ -466,7 +467,7 @@
 
                     <!-- Results Grid -->
                     <div v-if="paginatedResults.length" class="grid grid-cols-5 gap-3">
-                        <button v-for="item in paginatedResults" :key="item.id" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
+                        <div v-for="item in paginatedResults" :key="item.id" role="button" tabindex="0" @keydown.enter.self="openPreview(item)" @keydown.space.prevent.self="openPreview(item)" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
                             <div class="relative aspect-video overflow-hidden bg-black/30">
                                 <img v-if="item.status === 'completed'" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
                                 <div v-else-if="item.status === 'error' || item.status === 'failed'" class="flex h-full w-full flex-col items-center justify-center bg-red-950/30 p-4 text-center">
@@ -501,8 +502,9 @@
                             </div>
                             <div class="p-2.5">
                                 <p class="truncate text-[11px] text-gray-500">{{ item.createdAt }}</p>
+                                <button v-if="isActiveTask(item)" type="button" @click.stop="endTaskTracking(item)" :disabled="item.status === 'starting' && !item.taskId || endingTasks.has(item.taskId || item.id)" title="结束本地跟踪，不代表上游任务已取消或停止计费；记录保留在报错中。" class="mt-2 rounded border border-red-300/20 px-2 py-1 text-[11px] text-red-200 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-40">{{ endingTasks.has(item.taskId || item.id) ? '正在结束…' : '结束跟踪' }}</button>
                             </div>
-                        </button>
+                        </div>
                     </div>
                 </div>
 
@@ -702,6 +704,6 @@
     </style>
     <script src="/static/chat-copy.js?v=20261230-copy1"></script>
     <script src="/static/chat.js?v=20261230-copy1"></script>
-    <script src="/static/app.js?v=20261228-nano-banana-3"></script>
+    <script src="/static/app.js?v=20261230-task-lifecycle1"></script>
 </body>
 </html>
