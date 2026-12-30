@@ -206,3 +206,10 @@ Notes:
 - Configurations are auto-saved to the server-side SQLite database at `data/config.db` (chat provider keys are part of it; chat history/memories are in `data/chat.db`).
 - Change the default login password before exposing the service on a public server.
 - For OpenAI Images compatible models, leave reference images empty for text-to-image. Add image URLs to test image-to-image via `/v1/images/edits`.
+## 对话创作
+
+在 AI 对话顶部选择「仅对话」「确认生成」（默认）或「自动生成」。后两者使用原生 Function Calling，每轮最多提交一项。自动模式收到有效工具事件后由当前浏览器直接提交，刷新不会重放。关闭页面前尚未提交的草稿可在本会话「作品」中找到。生成调用沿用系统配置中的模型密钥，支持文字、图片参考和首尾帧，具体以模型能力为准。
+
+示例：「生成一张 9:16 的城市雨夜，2K」→「用图1做5秒推镜头视频」。上传和草稿共用会话内编号。新上传的原件随会话保存在 `data/chat_uploads`，发送给聊天模型的是压缩图；旧附件没有原件时使用已有压缩图。删除会话不删除画廊作品。结束跟踪只结束本地跟踪。
+
+修改 `web/app.js` 模型能力表或模型密钥映射后，执行 `node scripts/export_creation_models.cjs` 更新后端目录，用 `node scripts/export_creation_models.cjs --check` 检查一致性。

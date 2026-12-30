@@ -3451,6 +3451,7 @@ const app = createApp({
             enableProxy: true,
             proxyUrl: 'http://127.0.0.1:10808',
             gptImage2ApiKey: '',
+            creation: { image: '', video: '', image_enabled: true, video_enabled: true, image_size: '1K', aspect_ratio: '1:1', duration: 5, optimize: 'smart' },
             gptImage25FlareApiKey: '',
             gptImage25SunburstApiKey: '',
             gptImage25FlareMaxApiKey: '',
@@ -3906,6 +3907,7 @@ const app = createApp({
             enableProxy: config.enableProxy,
             proxyUrl: config.proxyUrl,
             gptImage2ApiKey: config.gptImage2ApiKey,
+            creation: { ...config.creation },
             gptImage25FlareApiKey: config.gptImage25FlareApiKey,
             gptImage25SunburstApiKey: config.gptImage25SunburstApiKey,
             gptImage25FlareMaxApiKey: config.gptImage25FlareMaxApiKey,
@@ -4584,8 +4586,17 @@ const app = createApp({
             return `${seconds}s`;
         };
 
+        let returnToChat = false;
+        const previewCreation = card => {
+            returnToChat = mobile.value;
+            if (mobile.value) switchPage('gallery');
+            openPreview({ ...card, id: card.taskId, type: card.kind, model: card.params.model,
+                prompt: card.params.prompt, meta: [card.params.aspect_ratio, card.params.image_size || card.params.resolution].filter(Boolean).join(' · ') });
+        };
         const closePreview = () => {
             selectedResult.value = null;
+            if (returnToChat && mobile.value) switchPage('chat');
+            returnToChat = false;
             resetPreviewImageTransform();
         };
 
@@ -4914,6 +4925,7 @@ const app = createApp({
 
         return {
             tab, isLoading, isSubmitting,
+            previewCreation, loadPersistedTasks,
             mobile, mobilePage, mobileEntries, switchPage, galleryScroll, chatPanel, advanced, sendPreviewToChat,
             authSettings, systemSettings,
             config, image, video,

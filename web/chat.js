@@ -163,8 +163,13 @@
 
     window.MediaTesterChat = {
         name: 'chat-panel',
-        props: { mobile: Boolean },
+        props: { mobile: Boolean, prefs: Object },
+        emits: ['submitted', 'preview'],
+        components: { CreationTray: window.CreationTray },
         setup() {
+            const tray = ref(null);
+            const mode = ref(storageGet('mt.creation.mode', 'confirm'));
+            watch(mode, value => storageSet('mt.creation.mode', value));
             const open = ref(storageGet(STORAGE.open, '0') === '1');
             const providers = ref([]);
             const modelsLoaded = ref(false);
@@ -592,6 +597,7 @@
                             model: meta.model || undefined,
                         });
                     }
+                    requestOptions.headers = { ...requestOptions.headers, 'X-Creation-Mode': mode.value };
                     const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`, requestOptions);
                     if (!response.ok) {
                         const data = await response.json().catch(() => ({}));
@@ -616,6 +622,8 @@
                                 eventState.memoriesAdded += Number(event.memories_added) || 0;
                                 footerInfo.memoriesAdded = eventState.memoriesAdded;
                             }
+                        } else if (event.type === 'creation') {
+                            tray.value?.receive(conversationId, event);
                         } else if (event.type === 'status') {
                             statusText.value = event.message || '';
                         } else if (event.type === 'delta') {
@@ -1185,6 +1193,7 @@
                 providers, modelsLoaded, modelsLoading, modelsError,
                 selectedModel, modelOptions, hasModels, modelErrors, currentTitle,
                 conversations, currentId, currentConversation,
+                tray, mode, api,
                 streaming, statusText, footerInfo, chatEl,
                 panelRoot, dragActive, attachBusy, attachNotice,
                 onPanelDragEnter, onPanelDragOver, onPanelDragLeave, onPanelDrop,
@@ -1227,6 +1236,8 @@
                         </button>
                     </header>
 
+                    <creation-tray ref="tray" :cid="currentId" :api="api" :prefs="prefs" v-model="mode" :streaming="streaming"
+                        @submitted="$emit('submitted')" @preview="$emit('preview', $event)"></creation-tray>
                     <div class="relative min-h-0 flex-1">
                         <deep-chat ref="chatEl" class="block h-full w-full"></deep-chat>
 

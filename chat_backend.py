@@ -137,6 +137,11 @@ CREATE TABLE IF NOT EXISTS chat_conversations (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_creations (
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, message_id INTEGER NOT NULL UNIQUE,
+    kind TEXT NOT NULL, params TEXT NOT NULL, task_id TEXT UNIQUE, claimed_at REAL
+);
+CREATE INDEX IF NOT EXISTS creation_history ON chat_creations(conversation_id, message_id);
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     conversation_id TEXT NOT NULL,
@@ -263,12 +268,14 @@ def delete_conversation(conv_id: str) -> bool:
         with conn:
             cur = conn.execute("DELETE FROM chat_conversations WHERE id = ?", (conv_id,))
             conn.execute("DELETE FROM chat_messages WHERE conversation_id = ?", (conv_id,))
+            conn.execute("DELETE FROM chat_creations WHERE conversation_id = ?", (conv_id,))
             conn.execute("DELETE FROM chat_attachments WHERE conversation_id = ?", (conv_id,))
             deleted = bool(cur.rowcount)
     if deleted:
         for attachment_id in attachment_ids:
             try:
                 attachment_file_path(attachment_id).unlink(missing_ok=True)
+                attachment_file_path(attachment_id).with_suffix('.original').unlink(missing_ok=True)
             except OSError:
                 logger.warning("failed to remove chat attachment file id=%s", attachment_id, exc_info=True)
     return deleted
@@ -517,6 +524,9 @@ def store_message_attachments(
                     path = CHAT_UPLOAD_DIR / f"{attachment_id}.jpg"
                     path.write_bytes(payload)
                     written.append(path)
+                    if item.get('original'):
+                        written.append(path.with_suffix('.original'))
+                        written[-1].write_bytes(item['original'])
                     filename = str(item.get("filename") or "image.jpg").strip()[:200] or "image.jpg"
                     conn.execute(
                         "INSERT INTO chat_attachments (id, conversation_id, message_id, filename, mime, width, height, "
@@ -573,6 +583,7 @@ def delete_attachments(attachment_ids: list[str]) -> None:
     for attachment_id in ids:
         try:
             attachment_file_path(attachment_id).unlink(missing_ok=True)
+            attachment_file_path(attachment_id).with_suffix('.original').unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
 
@@ -1017,6 +1028,7 @@ async def stream_upstream_chat(
     messages: list[dict[str, Any]],
     *,
     proxy: Optional[str] = None,
+    tools: Optional[list] = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """调用上游 /chat/completions 并逐事件产出（delta / reasoning / usage / finish）。"""
     url = _chat_completions_url(provider["baseUrl"])
@@ -1026,6 +1038,9 @@ async def stream_upstream_chat(
         "Accept": "text/event-stream",
     }
     body = {"model": model_id, "messages": messages, "stream": True}
+    if tools:
+        body.update(tools=tools, tool_choice='auto')
+    calls = {}
     timeout = httpx.Timeout(connect=15.0, read=600.0, write=30.0, pool=15.0)
     kwargs: dict[str, Any] = {"timeout": timeout, "trust_env": False}
     if proxy:
@@ -1049,6 +1064,9 @@ async def stream_upstream_chat(
                         message = err.get("message") if isinstance(err, dict) else str(err)
                         raise ChatUpstreamError("上游拒绝了请求：" + str(message or "")[:200], status_code=400)
                     events = _events_from_full_response(data)
+                    for choice in data.get('choices') or []:
+                        for call in (choice.get('message') or {}).get('tool_calls') or []:
+                            events.append({'type': 'tool', 'call': call})
                     if not events:
                         raise ChatUpstreamError("上游返回了空响应")
                     for event in events:
@@ -1071,8 +1089,18 @@ async def stream_upstream_chat(
                         err = chunk.get("error")
                         message = err.get("message") if isinstance(err, dict) else str(err)
                         raise ChatUpstreamError("上游返回错误：" + str(message or "")[:200], status_code=400)
+                    for choice in chunk.get('choices') or []:
+                        for part in (choice.get('delta') or {}).get('tool_calls') or []:
+                            call = calls.setdefault(part.get('index', 0), {'id': '', 'type': 'function',
+                                'function': {'name': '', 'arguments': ''}})
+                            if part.get('id'):
+                                call['id'] = part['id']
+                            for field in ('name', 'arguments'):
+                                call['function'][field] += (part.get('function') or {}).get(field) or ''
                     for event in _events_from_chunk(chunk):
                         yield event
+                for call in calls.values():
+                    yield {'type': 'tool', 'call': call}
     except ChatUpstreamError:
         raise
     except httpx.TimeoutException as exc:
@@ -1555,7 +1583,7 @@ async def _read_json_body(request: Request) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
+def build_chat_router(read_config: Callable[[], dict], creations=None) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/chat/models")
@@ -1686,6 +1714,8 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
             content = str(body.get("content") or "").strip()
             provider_field = str(body.get("provider") or "").strip()
             model_field = str(body.get("model") or "").strip()
+        mode = request.headers.get('x-creation-mode', 'off')
+        use_tools = creations is not None and mode in ('confirm', 'auto')
         if not content and not files_in:
             raise HTTPException(status_code=400, detail="消息不能为空")
         if len(content) > MAX_MESSAGE_CHARS:
@@ -1715,7 +1745,7 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            compressed_items.append({"compressed": compressed, "filename": filename})
+            compressed_items.append({"compressed": compressed, "filename": filename, "original": data})
 
         attachment_rows = await asyncio.to_thread(store_message_attachments, conversation_id, compressed_items)
         attachment_ids = [row["id"] for row in attachment_rows]
@@ -1798,9 +1828,14 @@ def build_chat_router(read_config: Callable[[], dict]) -> APIRouter:
                             "memories_added": memories_added,
                         }
                     )
-                async for event in stream_upstream_chat(provider, model_id, upstream_messages, proxy=proxy):
+                stream = stream_upstream_chat
+                if use_tools:
+                    stream = creations.stream(conversation_id, user_message_id, mode, content, stream_upstream_chat)
+                async for event in stream(provider, model_id, upstream_messages, proxy=proxy):
                     kind = event.get("type")
-                    if kind == "delta":
+                    if kind == 'creation':
+                        yield _sse(event)
+                    elif kind == "delta":
                         text = str(event.get("text") or "")
                         if text:
                             content_parts.append(text)

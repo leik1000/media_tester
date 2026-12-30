@@ -25,6 +25,7 @@ from starlette.background import BackgroundTask
 import requests
 import r2_storage as r2
 import chat_backend
+from generation_tools import CreationService
 
 from tests import run_gemini_image_check as image_runner
 from tests import run_video_availability_check as video_runner
@@ -1135,7 +1136,10 @@ def run_image_task(internal_task_id: str, settings: dict):
 
 @app.post("/api/image")
 async def generate_image(request: Request, background_tasks: BackgroundTasks):
-    form = await request.form()
+    return await submit_image(await request.form(), background_tasks, str(uuid.uuid4()))
+
+
+async def submit_image(form, background_tasks, internal_task_id):
     reference_urls = form_urls(form)
     settings = {
         "base_url": form_value(form, "base_url", image_runner.DEFAULT_BASE_URL),
@@ -1181,7 +1185,6 @@ async def generate_image(request: Request, background_tasks: BackgroundTasks):
     settings["request_timeout"] = 600
     settings["proxies"] = build_proxies(settings.get("proxy_url", ""))
 
-    internal_task_id = str(uuid.uuid4())
     tasks_store[internal_task_id] = {
         "type": "image",
         "status": "pending",
@@ -1260,7 +1263,10 @@ def run_video_task(internal_task_id: str, settings: dict):
 @app.post("/api/video")
 async def generate_video(request: Request, background_tasks: BackgroundTasks):
     """视频生成（fish2api /v1/videos 契约）：参考素材统一转存 media_tester 自己的 R2 后传公网 URL。"""
-    form = await request.form()
+    return await submit_video(await request.form(), background_tasks, str(uuid.uuid4()))
+
+
+async def submit_video(form, background_tasks, internal_task_id):
     model = form_value(form, "model", video_runner.DEFAULT_MODEL).strip()
     duration_raw = form_value(form, "duration").strip()
     duration = None
@@ -1386,7 +1392,6 @@ async def generate_video(request: Request, background_tasks: BackgroundTasks):
     settings["reference_field"] = "image_urls"
     settings["extra_field"] = []
 
-    internal_task_id = str(uuid.uuid4())
     tasks_store[internal_task_id] = {
         "type": "video",
         "status": "pending",
@@ -1430,4 +1435,7 @@ def get_task_status(internal_task_id: str, detail: bool = False):
 # 模型配置来自系统设置 config.chatProviders（deepseek / gpt），不读取其它配置文件。
 # ---------------------------------------------------------------------------
 chat_backend.init_chat_db()
-app.include_router(chat_backend.build_chat_router(read_saved_config))
+creations = CreationService(read_saved_config, db_get_task, store_reference_image,
+                            {'image': submit_image, 'video': submit_video})
+app.include_router(creations.router())
+app.include_router(chat_backend.build_chat_router(read_saved_config, creations))
