@@ -640,7 +640,8 @@ def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all", ga
         page = min(page, total_pages)
         offset = (page - 1) * page_size
         active_tasks = [dict(row) for row in conn.execute(
-            "SELECT id, type, status FROM media_tasks WHERE status IN ('pending', 'running')"
+            "SELECT id, type, status, model, prompt, meta, created_at AS createdAt "
+            "FROM media_tasks WHERE status IN ('pending', 'running') ORDER BY created_at DESC"
         ).fetchall()]
         # raw can contain megabytes of base64 image data. Exclude detail fields
         # in SQL, rather than reading them and discarding them during serialization.

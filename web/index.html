@@ -446,7 +446,7 @@
                         </div>
                     </div>
 
-                    <p v-if="isLoading" class="mb-3 text-xs text-indigo-200" role="status">有任务正在生成，完成后会自动更新画廊。可在「全部」查看任务或打开日志查看进度。</p>
+                    <p v-if="isLoading" class="mb-3 text-xs text-indigo-200" role="status">生成中的任务始终显示在顶部，完成后按当前筛选更新。可打开日志查看进度。</p>
                     <p v-if="submissionError" class="mb-3 text-xs text-red-300" role="alert">{{ submissionError }}</p>
                     <p v-if="galleryError" class="mb-3 text-xs text-red-300" role="alert">{{ galleryError }}，请点击刷新重试。</p>
                     <p v-if="galleryLoading" class="mb-3 text-xs text-gray-400" role="status">正在加载…</p>
@@ -700,7 +700,8 @@
         @keyframes shimmer { 100% { transform: translateX(100%); } }
         @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
     </style>
-    <script src="/static/chat.js?v=20261223-chatdrag5"></script>
+    <script src="/static/chat-copy.js?v=20261230-copy1"></script>
+    <script src="/static/chat.js?v=20261230-copy1"></script>
     <script src="/static/app.js?v=20261228-nano-banana-3"></script>
 </body>
 </html>

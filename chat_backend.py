@@ -1163,6 +1163,15 @@ def _compose_system_prompt(settings: dict[str, Any], summary: str, memories: lis
     base = str(settings.get("system_prompt") or "").strip()
     if base:
         parts.append(base)
+    parts.append(
+        "【可复制内容的排版规则】当提供可直接使用的图片/视频提示词、文案等成品文本时，"
+        "请将每份独立成品放在单独的 Markdown fenced code block（使用 ```text 围栏）中，"
+        "方便用户点击按钮只复制该内容块。块内只放成品正文，保留必要换行；"
+        "标题、编号、解释、建议和参数说明放在块外（属于提示词本身的参数除外）。"
+        "多个方案、不同语言版本、正向与负向提示词分别成块，并在块外注明名称。"
+        "普通问答无需使用代码块；实际程序代码保留相应语言标记。"
+        "如果用户明确要求其他输出格式，优先遵循用户的格式要求。"
+    )
     if memories:
         lines = "\n".join(f"- {str(item.get('content') or '').strip()}" for item in memories if str(item.get("content") or "").strip())
         if lines:

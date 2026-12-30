@@ -60,6 +60,17 @@ class _FakeClient:
 
 
 class ChatHelperTests(unittest.TestCase):
+    def test_copy_block_instructions_preserve_custom_prompt_and_context(self):
+        settings = {"system_prompt": "自定义助手规则"}
+        prompt = chat_backend._compose_system_prompt(settings, "正在制作视频", [{"content": "喜欢中文提示词"}])
+        self.assertTrue(prompt.startswith("自定义助手规则"))
+        self.assertIn("```text", prompt)
+        self.assertIn("块内只放成品正文", prompt)
+        self.assertIn("优先遵循用户的格式要求", prompt)
+        self.assertIn("正在制作视频", prompt)
+        self.assertIn("喜欢中文提示词", prompt)
+        self.assertEqual(settings["system_prompt"], "自定义助手规则")
+
     def test_estimate_tokens(self):
         self.assertEqual(chat_backend.estimate_tokens(""), 0)
         self.assertGreater(chat_backend.estimate_tokens("你好世界"), chat_backend.estimate_tokens("hi"))

@@ -114,6 +114,25 @@
             padding: 1px 4px !important;
             color: #c7d2fe !important;
         }
+        .ai-message-text pre > code {
+            display: block;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .mt-copy-block {
+            display: block;
+            margin: 0 0 8px auto;
+            padding: 4px 9px;
+            border: 1px solid rgba(165, 180, 252, 0.3);
+            border-radius: 5px;
+            background: rgba(99, 102, 241, 0.16);
+            color: #c7d2fe;
+            font: 12px/1.5 system-ui, sans-serif;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .mt-copy-block:hover { background: rgba(99, 102, 241, 0.32); }
+        .mt-copy-block:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
         .error-message-text {
             background-color: rgba(127, 29, 29, 0.55) !important;
             color: #fecaca !important;
@@ -1039,6 +1058,9 @@
             };
 
             let deepChatConfigured = false;
+            let copyRoot = null;
+            let disposeCopyBlocks = null;
+            let chatDisposed = false;
             const initDeepChat = async () => {
                 if (!chatEl.value) return;
                 if (!window.customElements.get('deep-chat')) {
@@ -1057,6 +1079,11 @@
                     deepChatConfigured = true;
                 }
                 await waitForChatRender();
+                if (!chatDisposed && el.shadowRoot && copyRoot !== el.shadowRoot) {
+                    if (disposeCopyBlocks) disposeCopyBlocks();
+                    copyRoot = el.shadowRoot;
+                    disposeCopyBlocks = window.MediaTesterCopyBlocks.install(copyRoot);
+                }
             };
 
             // ------------------------------------------------------------------ panel actions
@@ -1132,6 +1159,8 @@
             });
 
             onBeforeUnmount(() => {
+                chatDisposed = true;
+                if (disposeCopyBlocks) disposeCopyBlocks();
                 window.removeEventListener('mt:config-saved', onConfigSaved);
                 window.removeEventListener('keydown', onKeydown);
                 window.removeEventListener('dragend', onWindowDragEnd);

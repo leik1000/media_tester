@@ -62,7 +62,7 @@ test('a late response cannot overwrite a newer filter', async () => {
 });
 
 for (const status of ['completed', 'failed', 'error']) {
-    test(`hidden running task continues polling and refreshes after ${status}`, async () => {
+    test(`running preview stays visible across filters and refreshes after ${status}`, async () => {
         const harness = boot();
         let terminal = false;
         harness.respond(async url => {
@@ -78,8 +78,13 @@ for (const status of ['completed', 'failed', 'error']) {
             };
         });
         await harness.state.refreshTaskList();
-        assert.equal(harness.state.paginatedResults.value.length, 0);
+        assert.equal(harness.state.paginatedResults.value.length, 1);
         assert.equal(harness.state.isLoading.value, true);
+        for (const filter of ['all', 'assets', 'image', 'video', 'errors']) {
+            await harness.state.setGalleryFilter(filter);
+            assert.equal(harness.state.paginatedResults.value.length, 1);
+            assert.equal(harness.state.paginatedResults.value[0].id, 'task');
+        }
         await harness.state.setGalleryFilter('assets');
         assert.equal(harness.intervals.size, 1);
         await [...harness.intervals.values()][0]();
@@ -89,3 +94,25 @@ for (const status of ['completed', 'failed', 'error']) {
         assert.equal(harness.state.galleryFilter.value, 'assets');
     });
 }
+
+test('active previews are pinned once and survive pagination and list loading', async () => {
+    const harness = boot();
+    harness.respond(async () => ({
+        tasks: [
+            { id: 'finished', type: 'image', status: 'completed', url: '/image.png' },
+            { id: 'active', type: 'video', status: 'running' },
+        ],
+        active_tasks: [{ id: 'active', type: 'video', status: 'running' }],
+        page: 2, total: 30, total_pages: 2,
+    }));
+    await harness.state.setGalleryFilter('all');
+    assert.equal(harness.state.currentPage.value, 2);
+    assert.equal(harness.state.paginatedResults.value.map(item => item.id).join(','), 'active,finished');
+    let resolve;
+    harness.respond(() => new Promise(done => { resolve = done; }));
+    const loading = harness.state.setGalleryFilter('errors');
+    assert.equal(harness.state.paginatedResults.value.map(item => item.id).join(','), 'active');
+    resolve({ tasks: [], active_tasks: [{ id: 'active', type: 'video', status: 'running' }], total: 0, page: 1, total_pages: 1 });
+    await loading;
+    assert.equal(harness.state.paginatedResults.value.length, 1);
+});

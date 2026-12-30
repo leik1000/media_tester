@@ -3358,10 +3358,20 @@ const app = createApp({
         const referenceImages = reactive({ image: [], video: [] });
         const referenceControllers = new Map();
 
-        const isLoading = computed(() =>
-            [...trackedTasks.values()].some(item => ['starting', 'pending', 'running'].includes(item.status))
-        );
-        const paginatedResults = computed(() => results.value.filter(matchesGalleryFilter));
+        const isActiveTask = item => ['starting', 'pending', 'running'].includes(item.status);
+        const isLoading = computed(() => [...trackedTasks.values()].some(isActiveTask));
+        const paginatedResults = computed(() => {
+            // Active previews stay visible across filters/pages, including local placeholders.
+            const active = [...trackedTasks.values(), ...results.value].filter(isActiveTask);
+            const filtered = results.value.filter(item => !isActiveTask(item) && matchesGalleryFilter(item));
+            const seen = new Set();
+            return [...active, ...filtered].filter(item => {
+                const key = item.taskId || item.id;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        });
 
         const countReferenceUrls = (value) => String(value || '')
             .split('\n')
