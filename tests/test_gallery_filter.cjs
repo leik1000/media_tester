@@ -46,6 +46,24 @@ test('defaults to assets and remembers valid filter preferences', async () => {
     assert.equal(boot('invalid').state.galleryFilter.value, 'assets');
 });
 
+test('shortest column receives next image, appending keeps loaded cards and ignores overlaps', async () => {
+    const h = boot();
+    h.state.mobile.value = true;
+    const cards = [2, 0.5, 1, 1, 1].map((ratio, i) => ({ id: String(i), type: 'image', status: 'completed',
+        url: '/a.png', thumbnailWidth: 200, thumbnailHeight: 200 * ratio }));
+    h.respond(async url => ({ tasks: url.includes('page=2') ? cards.slice(3) : cards.slice(0, 4),
+        page: url.includes('page=2') ? 2 : 1, total: 5, total_pages: 2 }));
+    await h.state.refreshTaskList();
+    const layout = h.state.waterfall.value.cards;
+    assert.equal(layout[3].style.left, layout[1].style.left);
+    assert.equal(layout[3].top, layout[1].bottom + 5);
+    await h.state.nextPage();
+    assert.equal(h.state.waterfall.value.cards.length, 5);
+    assert.equal(h.state.waterfall.value.cards[3].top, layout[3].top);
+    await h.state.setGalleryFilter('video');
+    assert.equal(h.state.waterfall.value.cards.length, 0);
+});
+
 test('a late response cannot overwrite a newer filter', async () => {
     const harness = boot();
     let resolveOld;

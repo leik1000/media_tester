@@ -3343,7 +3343,6 @@ const app = createApp({
         const showSubmittedTask = () => {
             if (!mobile.value || mobilePage.value !== 'generate') return;
             switchPage('gallery');
-            currentPage.value = 1;
             Vue.nextTick(() => galleryScroll.value?.scrollTo(0, 0));
         };
         const sendPreviewToChat = async () => {
@@ -4028,7 +4027,59 @@ const app = createApp({
         };
 
 
-        const loadPersistedTasks = async (page = currentPage.value) => {
+        const galleryGrid = ref(null);
+        const gridWidth = ref(0);
+        const visibleBand = ref(0);
+        const viewportHeight = ref(900);
+        const waterfall = computed(() => {
+            const width = gridWidth.value || 360;
+            const count = mobile.value ? (width >= 560 ? 4 : 3) : Math.max(4, Math.min(6, Math.floor(width / 205)));
+            const gap = mobile.value ? 5 : 12;
+            const column = (width - (count - 1) * gap) / count;
+            const heights = Array(count).fill(0);
+            const cards = paginatedResults.value.map(item => {
+                const active = isActiveTask(item);
+                const ratio = active && String(item.meta || '').match(/(\d+):(\d+)/);
+                const aspect = active ? (ratio ? Number(ratio[1]) / Number(ratio[2]) : 1)
+                    : item.thumbnailWidth / item.thumbnailHeight || item.naturalRatio || 16 / 9;
+                const media = active ? Math.max(80, (column - 2) / aspect)
+                    : item.status === 'completed' ? (column - 2) / aspect : 128;
+                const index = heights.indexOf(Math.min(...heights));
+                const top = heights[index];
+                const bottom = top + media + 2 + (mobile.value ? (active ? 48 : 0) : (active ? 118 : 76));
+                heights[index] = bottom + gap;
+                return { item, top, bottom, style: { top: `${top}px`, left: `${index * (column + gap)}px`,
+                    width: `${column}px`, height: `${bottom - top}px`, '--media-height': `${media}px` } };
+            });
+            return { height: Math.max(...heights), cards };
+        });
+        // Scroll updates the mounted window only, not column assignments.
+        const visibleCards = computed(() => {
+            const start = visibleBand.value * 400;
+            return waterfall.value.cards.filter(card => card.bottom >= start - 800 && card.top < start + viewportHeight.value + 1200);
+        });
+        const measureFallback = (item, image) => {
+            if (!item.thumbnailWidth && image.naturalHeight) item.naturalRatio = image.naturalWidth / image.naturalHeight;
+        };
+        const updateWindow = () => {
+            const el = galleryScroll.value;
+            if (!el?.clientHeight || !galleryGrid.value) return;
+            visibleBand.value = Math.floor(Math.max(0, el.scrollTop - galleryGrid.value.offsetTop) / 400);
+            viewportHeight.value = el.clientHeight;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 600 && !galleryError.value && !selectedResult.value) nextPage();
+        };
+        let galleryObserver;
+        onMounted(() => {
+            galleryObserver = new ResizeObserver(() => {
+                if (galleryGrid.value?.clientWidth) gridWidth.value = galleryGrid.value.clientWidth;
+                updateWindow();
+            });
+            galleryObserver.observe(galleryScroll.value);
+            galleryObserver.observe(galleryGrid.value);
+        });
+        onBeforeUnmount(() => galleryObserver?.disconnect());
+
+        const loadPersistedTasks = async (page = 1, append = false) => {
             const requestId = ++galleryRequestId;
             galleryLoading.value = true;
             galleryError.value = '';
@@ -4042,7 +4093,7 @@ const app = createApp({
                 const data = await res.json();
                 if (requestId !== galleryRequestId) return;
                 if (!res.ok) throw new Error(data.message || '加载任务失败');
-                results.value = (data.tasks || []).map(item => ({
+                const batch = (data.tasks || []).map(item => ({
                     id: item.id || item.internal_task_id,
                     taskId: item.taskId || item.internal_task_id || item.id,
                     url: item.url || item.image_url || item.media_url || item.local_url,
@@ -4051,14 +4102,21 @@ const app = createApp({
                     durationSeconds: item.durationSeconds ?? item.duration_seconds ?? null,
                     ...item,
                 }));
-                if (mobile.value && currentPage.value !== page) galleryScroll.value?.scrollTo(0, 0);
-                currentPage.value = data.page || page;
+                const merged = append ? [...results.value, ...batch] : [...batch, ...results.value];
+                const ids = new Set();
+                results.value = merged.filter(item => {
+                    const key = item.taskId || item.id;
+                    if (ids.has(key) || !matchesGalleryFilter(item)) return false;
+                    ids.add(key);
+                    return true;
+                });
+                currentPage.value = Math.max(currentPage.value, data.page || page);
                 totalItems.value = data.total || 0;
                 totalPages.value = data.total_pages || 1;
-                if (!isLoading.value && results.value.length) {
+                if (!append && !isLoading.value && results.value.length) {
                     currentResult.value = results.value[0];
                     currentLogs.value = currentResult.value.logs || [];
-                } else if (!isLoading.value) {
+                } else if (!append && !isLoading.value) {
                     currentResult.value = null;
                     currentLogs.value = [];
                 }
@@ -4074,17 +4132,22 @@ const app = createApp({
                 galleryError.value = e.message || '加载任务失败';
                 console.error('加载任务失败', e);
             } finally {
-                if (requestId === galleryRequestId) galleryLoading.value = false;
+                if (requestId === galleryRequestId) {
+                    galleryLoading.value = false;
+                    if (galleryGrid.value) Vue.nextTick(updateWindow);
+                }
             }
         };
 
         const refreshTaskList = async () => {
-            await loadPersistedTasks(currentPage.value);
+            await setGalleryFilter(galleryFilter.value);
         };
 
         const setGalleryFilter = async (filter) => {
             if (!galleryFilters.some(item => item.value === filter)) return;
             galleryFilter.value = filter;
+            visibleBand.value = 0;
+            galleryScroll.value?.scrollTo(0, 0);
             try { localStorage.setItem('media-tester.gallery-filter', filter); } catch (_) {}
             results.value = [];
             totalItems.value = 0;
@@ -4537,13 +4600,8 @@ const app = createApp({
         };
 
         const nextPage = async () => {
-            const next = Math.min(totalPages.value, currentPage.value + 1);
-            if (next !== currentPage.value) await loadPersistedTasks(next);
-        };
-
-        const prevPage = async () => {
-            const prev = Math.max(1, currentPage.value - 1);
-            if (prev !== currentPage.value) await loadPersistedTasks(prev);
+            if (galleryLoading.value || currentPage.value >= totalPages.value) return;
+            await loadPersistedTasks(currentPage.value + 1, true);
         };
 
         const runImageTask = async () => {
@@ -4589,7 +4647,7 @@ const app = createApp({
                 });
                 pollTask(data.internal_task_id, placeholder.id);
                 showSubmittedTask();
-                await loadPersistedTasks(currentPage.value);
+                await loadPersistedTasks();
             } catch (err) {
                 updateResult(placeholder.id, {
                     status: 'error',
@@ -4737,7 +4795,7 @@ const app = createApp({
                 });
                 pollTask(data.internal_task_id, placeholder.id);
                 showSubmittedTask();
-                await loadPersistedTasks(currentPage.value);
+                await loadPersistedTasks();
             } catch (err) {
                 updateResult(placeholder.id, {
                     status: 'error',
@@ -4766,7 +4824,7 @@ const app = createApp({
                 activePolls.delete(taskId);
                 updateResult(resultId, data.task);
                 trackedTasks.delete(resultId);
-                await loadPersistedTasks(currentPage.value);
+                await loadPersistedTasks();
             } catch (error) {
                 taskActionError.value = error.message || '结束跟踪失败，请重试';
             } finally {
@@ -4790,7 +4848,7 @@ const app = createApp({
                         activePolls.delete(taskId);
                         trackedTasks.delete(resultId);
                         results.value = results.value.filter(item => item.id !== resultId && item.taskId !== taskId);
-                        await loadPersistedTasks(currentPage.value);
+                        await loadPersistedTasks();
                         return;
                     }
                     if (!res.ok) throw new Error(data.message || '任务状态查询失败');
@@ -4843,7 +4901,7 @@ const app = createApp({
                             scrollLogs();
                         }
                         trackedTasks.delete(resultId);
-                        await loadPersistedTasks(currentPage.value);
+                        await loadPersistedTasks();
                     }
                 } catch (e) {
                     console.error('轮询失败', e);
@@ -4875,7 +4933,7 @@ const app = createApp({
             openPreview, closePreview, toggleLogs, closeLogs, openSystemConfig, closeSystemConfig, saveSystemConfig, refreshTaskList, setGalleryFilter,
             onPreviewImageWheel, startPreviewImageDrag, movePreviewImageDrag, endPreviewImageDrag,
             logout, updateAuth,
-            nextPage, prevPage,
+            nextPage, waterfall, galleryGrid, visibleCards, updateWindow, measureFallback,
             submitTask,
             currentLogs, currentResult, formatJson, formatTaskDuration
         };

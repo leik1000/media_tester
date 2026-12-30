@@ -36,8 +36,21 @@ class ReferenceImageTests(unittest.TestCase):
         thumb_key = media_app.r2.key_from_url(result["thumbnailUrl"])
         self.assertEqual(self.objects[original_key][0], self.image)
         with Image.open(io.BytesIO(self.objects[thumb_key][0])) as image:
-            self.assertEqual(image.size, (480, 270))
+            self.assertEqual(image.size, (480, 320))
+            self.assertEqual(image.format, 'WEBP')
         self.assertEqual(result["name"], "test.png")
+
+    def test_thumbnail_dimensions_match_encoded_portrait_square_and_small_images(self):
+        for size, expected in [((900, 1600), (270, 480)), ((720, 720), (480, 480)), ((120, 60), (120, 60))]:
+            with self.subTest(size=size):
+                data = io.BytesIO()
+                Image.new('RGB', size).save(data, 'PNG')
+                thumb = media_app.save_image_thumbnail(data.getvalue(), 'test')
+                self.assertEqual((thumb['thumbnail_width'], thumb['thumbnail_height']), expected)
+                encoded, mime = self.objects[thumb['thumbnail_object_key']]
+                self.assertEqual(mime, 'image/webp')
+                with Image.open(io.BytesIO(encoded)) as image:
+                    self.assertEqual(image.size, expected)
 
     def test_invalid_and_oversized_files_upload_nothing(self):
         for chunks, limit in (([b"not an image"], 100), ([self.image], 10)):

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <link rel="stylesheet" href="/static/mobile.css?v=20261230-grid3">
+    <link rel="stylesheet" href="/static/mobile.css?v=20261230-waterfall">
     <title>媒体测试工具</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -431,22 +431,16 @@
             <section class="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col">
                 
                 <!-- Results Grid Area -->
-                <div ref="galleryScroll" class="gallery-scroll relative min-h-0 flex-1 overflow-y-auto p-5">
+                <div ref="galleryScroll" @scroll.passive="updateWindow" class="gallery-scroll relative min-h-0 flex-1 overflow-y-auto p-5">
                     <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h2 class="text-base font-semibold tracking-tight text-white">生成画廊</h2>
-                            <p class="text-xs text-gray-500">当前筛选共 {{ totalItems }} 个结果，第 {{ currentPage }} / {{ totalPages }} 页</p>
+                            <p class="text-xs text-gray-500">当前筛选共 {{ totalItems }} 个结果</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <div class="filters flex flex-wrap overflow-hidden rounded-lg border border-white/10 bg-white/5">
                                 <button v-for="filter in galleryFilters" :key="filter.value" @click="setGalleryFilter(filter.value)" :aria-pressed="galleryFilter === filter.value" class="px-3 py-2 text-xs font-medium transition hover:bg-white/10" :class="galleryFilter === filter.value ? 'bg-indigo-500/20 text-indigo-100' : 'text-gray-300'">{{ filter.label }}</button>
                             </div>
-                            <button v-if="totalItems" @click="prevPage" :disabled="currentPage <= 1" class="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
-                                上一页
-                            </button>
-                            <button v-if="totalItems" @click="nextPage" :disabled="currentPage >= totalPages" class="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
-                                下一页
-                            </button>
                             <button @click="refreshTaskList" class="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition hover:bg-white/10 hover:text-white">
                                 刷新
                             </button>
@@ -457,11 +451,10 @@
                     <p v-if="submissionError" class="mb-3 text-xs text-red-300" role="alert">{{ submissionError }}</p>
                     <p v-if="taskActionError" class="mb-3 text-xs text-red-300" role="alert">{{ taskActionError }}</p>
                     <p v-if="galleryError" class="mb-3 text-xs text-red-300" role="alert">{{ galleryError }}，请点击刷新重试。</p>
-                    <p v-if="galleryLoading" class="mb-3 text-xs text-gray-400" role="status">正在加载…</p>
 
                     <!-- Empty State -->
-                    <transition name="fade">
-                        <div v-if="!paginatedResults.length && !galleryLoading && !galleryError" class="flex min-h-64 items-center justify-center py-12 text-gray-500">
+                    <template v-if="!paginatedResults.length">
+                        <div v-if="!galleryLoading && !galleryError" class="flex min-h-64 items-center justify-center py-12 text-gray-500">
                             <div class="flex max-w-sm flex-col items-center gap-4 text-center">
                                 <div class="w-24 h-24 rounded-3xl bg-white/5 flex items-center justify-center mb-2 shadow-[inset_0_0_20px_rgba(255,255,255,0.05)] border border-white/5">
                                     <svg class="w-10 h-10 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
@@ -470,13 +463,14 @@
                                 <p class="text-sm">可以切换筛选查看其他记录。</p>
                             </div>
                         </div>
-                    </transition>
+                    </template>
 
                     <!-- Results Grid -->
-                    <div v-if="paginatedResults.length" class="gallery-grid grid grid-cols-5 gap-3">
-                        <div v-for="item in paginatedResults" :key="item.id" role="button" tabindex="0" @keydown.enter.self="openPreview(item)" @keydown.space.prevent.self="openPreview(item)" @click="openPreview(item)" :draggable="item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" :title="item.status === 'completed' && item.type === 'image' && item.url ? '点击预览；拖拽到右侧对话框可作为对话图片' : ''" class="group cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left shadow-lg backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-indigo-300/40 hover:bg-white/[0.07] hover:shadow-[0_18px_45px_rgba(79,70,229,0.22)]">
-                            <div class="relative aspect-video overflow-hidden bg-black/30">
-                                <img v-if="item.status === 'completed'" :loading="mobile ? 'lazy' : 'eager'" :decoding="mobile ? 'async' : 'auto'" :draggable="!mobile" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-cover transition duration-500 group-hover:scale-105">
+                    <div ref="galleryGrid" class="gallery-grid relative" :style="{height: waterfall.height + 'px'}">
+                        <div v-for="{item, style} in visibleCards" :style="style" :key="item.id" role="button" :aria-label="item.model + ' ' + item.status" tabindex="0" @keydown.enter.self="openPreview(item)" @keydown.space.self.prevent="openPreview(item)" @click="openPreview(item)" :draggable="!mobile && item.status === 'completed' && item.type === 'image' && !!item.url" @dragstart="onResultDragStart($event, item)" class="absolute group cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-left hover:border-indigo-300/40">
+                            <div class="relative overflow-hidden" style="height:var(--media-height)">
+                                <img v-if="item.status === 'completed' && (item.type === 'image' || item.thumbnailUrl)" @load="measureFallback(item, $event.target)" loading="lazy" decoding="async" :draggable="!mobile" :src="item.thumbnailUrl || item.thumbnail_url || item.url" class="h-full w-full object-contain" :alt="item.type === 'video' ? '视频封面' : '图片'">
+                                <div v-else-if="item.status === 'completed'" class="h-full bg-slate-900"></div>
                                 <div v-else-if="item.status === 'error' || item.status === 'failed'" class="flex h-full w-full flex-col items-center justify-center bg-red-950/30 p-4 text-center">
                                     <svg class="mb-3 h-9 w-9 text-red-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"></path></svg>
                                     <p class="line-clamp-2 text-xs text-red-100">{{ item.error || '任务失败' }}</p>
@@ -487,7 +481,6 @@
                                     </div>
                                     <p class="text-xs font-medium text-indigo-200">{{ item.status === 'starting' ? '启动中...' : '生成中...' }}</p>
                                 </div>
-                                <div v-if="!mobile" class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-80"></div>
                                 <div v-if="!mobile" class="absolute left-2 top-2 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur-md">
                                     {{ item.type === 'image' ? '图片' : '视频' }}
                                 </div>
@@ -499,25 +492,23 @@
                                         <svg class="ml-1 h-6 w-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"></path></svg>
                                     </div>
                                 </div>
-                                <div v-if="!mobile" class="absolute bottom-2 left-2 right-24">
-                                    <p class="truncate text-xs font-semibold text-white">{{ item.model }}</p>
-                                    <p class="mt-0.5 truncate text-[11px] text-gray-300">{{ item.meta }}</p>
-                                </div>
                                 <div v-if="!mobile && formatTaskDuration(item)" class="absolute bottom-2 right-2 rounded-md border border-white/10 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-gray-100 shadow-lg backdrop-blur-md">
                                     {{ formatTaskDuration(item) }}
                                 </div>
                             </div>
                             <div v-if="!mobile || isActiveTask(item)" :class="mobile ? 'px-1 pb-1' : 'p-2.5'">
+                                <p v-if="!mobile" class="truncate text-sm font-semibold">{{ item.model }}</p>
+                                <p v-if="!mobile" class="truncate text-xs text-gray-300">{{ item.meta }}</p>
                                 <p v-if="!mobile" class="truncate text-[11px] text-gray-500">{{ item.createdAt }}</p>
                                 <button v-if="isActiveTask(item)" type="button" @click.stop="endTaskTracking(item)" :disabled="item.status === 'starting' && !item.taskId || endingTasks.has(item.taskId || item.id)" title="结束本地跟踪，不代表上游任务已取消或停止计费；记录保留在报错中。" class="mt-2 rounded border border-red-300/20 px-2 py-1 text-[11px] text-red-200 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-40">{{ endingTasks.has(item.taskId || item.id) ? '正在结束…' : '结束跟踪' }}</button>
                             </div>
                         </div>
                     </div>
-                    <nav v-if="totalPages > 1" class="mobile-only pager" aria-label="画廊翻页">
-                        <button @click="prevPage" :disabled="currentPage <= 1">上一页</button>
-                        <span>{{ currentPage }} / {{ totalPages }}</span>
-                        <button @click="nextPage" :disabled="currentPage >= totalPages">下一页</button>
-                    </nav>
+                    <div class="flex h-[68px] items-center justify-center text-sm text-slate-400" role="status">
+                        <span v-if="galleryLoading">正在加载…</span>
+                        <button v-else-if="currentPage < totalPages" @click="nextPage">{{ galleryError ? '重试' : '加载更多' }}</button>
+                        <span v-else-if="totalItems">已显示全部结果</span>
+                    </div>
                 </div>
 
                 <!-- Preview Modal -->
@@ -723,6 +714,6 @@
     </style>
     <script src="/static/chat-copy.js?v=20261230-copy1"></script>
     <script src="/static/chat.js?v=20261230-mobile1"></script>
-    <script src="/static/app.js?v=20261230-mobile1"></script>
+    <script src="/static/app.js?v=20261230-waterfall"></script>
 </body>
 </html>

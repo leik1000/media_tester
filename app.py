@@ -9,7 +9,7 @@ import logging
 import mimetypes
 import secrets
 import sqlite3
-import subprocess
+import thumbnails
 import time
 from contextlib import contextmanager, asynccontextmanager, suppress
 from datetime import datetime
@@ -53,7 +53,6 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 CONFIG_DB_PATH = DATA_DIR / "config.db"
 SESSION_COOKIE = "media_tester_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
-THUMBNAIL_SIZE = (480, 270)
 REFERENCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 ACTIVE_TASK_STATUSES = {"pending", "running"}
 TASK_TIMEOUT_SECONDS = {
@@ -155,6 +154,7 @@ def init_config_db() -> None:
                              ("deadline_at", "REAL")):
             if column not in columns:
                 conn.execute(f"ALTER TABLE media_tasks ADD COLUMN {column} {kind}")
+        thumbnails.ensure_dimensions(conn)
         # Apply to existing databases as well as fresh installations.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_media_tasks_created_at "
@@ -511,6 +511,7 @@ def db_update_task(task_id: str, *, only_active: bool = False, **fields: Any) ->
         "remote_task_id", "status", "request_payload", "logs", "error", "raw",
         "local_url", "remote_url", "filename", "thumbnail_url",
         "thumbnail_filename", "started_at", "finished_at", "duration_seconds",
+        "thumbnail_width", "thumbnail_height",
         "object_key", "thumbnail_object_key", "content_type", "size", "sha256",
     }
     updates = []
@@ -677,6 +678,8 @@ def db_task_to_client(row: sqlite3.Row, include_detail: bool = True) -> dict[str
         "local_url": local_url,
         "thumbnail_url": thumbnail_url,
         "thumbnailUrl": thumbnail_url,
+        "thumbnailWidth": row["thumbnail_width"],
+        "thumbnailHeight": row["thumbnail_height"],
         "image_url": local_url if row["type"] == "image" else None,
         "media_url": local_url if row["type"] == "video" else None,
         "asset": {
@@ -717,7 +720,7 @@ def db_task_to_client(row: sqlite3.Row, include_detail: bool = True) -> dict[str
 def db_get_task(task_id: str, include_detail: bool = True) -> dict[str, Any] | None:
     columns = "*" if include_detail else (
         "id, remote_task_id, type, status, model, prompt, meta, "
-        "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, "
+        "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, thumbnail_width, thumbnail_height, "
         "error, created_at, started_at, finished_at, duration_seconds, logs, "
         "object_key, thumbnail_object_key, content_type, size, sha256"
     )
@@ -768,10 +771,10 @@ def db_list_tasks(page: int = 1, page_size: int = 25, task_type: str = "all", ga
         # in SQL, rather than reading them and discarding them during serialization.
         rows = conn.execute(
             "SELECT id, remote_task_id, type, status, model, prompt, meta, "
-            "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, "
+            "local_url, remote_url, filename, thumbnail_url, thumbnail_filename, thumbnail_width, thumbnail_height, "
             "object_key, thumbnail_object_key, content_type, size, sha256, "
             "error, created_at, started_at, finished_at, duration_seconds "
-            f"FROM media_tasks {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            f"FROM media_tasks {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (*params, page_size, offset),
         ).fetchall()
     total_pages = max(1, (total + page_size - 1) // page_size)
@@ -794,46 +797,18 @@ def choose_image_suffix(mime_type: str) -> str:
     return suffix or ".png"
 
 
-def save_image_thumbnail(image_bytes: bytes, asset_id: str) -> dict[str, str] | None:
+def save_image_thumbnail(image_bytes: bytes, asset_id: str) -> dict | None:
     try:
-        from PIL import Image, ImageOps
-
-        with Image.open(io.BytesIO(image_bytes)) as image:
-            with image.convert("RGB") as rgb:
-                with ImageOps.fit(rgb, THUMBNAIL_SIZE, method=Image.Resampling.LANCZOS) as fitted:
-                    output = io.BytesIO()
-                    fitted.save(output, "JPEG", quality=82, optimize=True)
-    except Exception:
+        return thumbnails.image_thumbnail(image_bytes, asset_id)
+    except (ValueError, OSError):
         return None
-    name = f"thumb_{asset_id}.jpg"
-    asset = r2.upload_bytes(output.getvalue(), r2.object_key("thumbnails", name), "image/jpeg")
-    return {"thumbnail_url": asset["url"], "thumbnail_filename": name,
-            "thumbnail_object_key": asset["object_key"]}
 
 
-def save_video_thumbnail(source_url: str, asset_id: str) -> dict[str, str] | None:
-    filters = "scale=480:270:force_original_aspect_ratio=increase,crop=480:270"
-    for seek in ("1", "0"):
-        try:
-            result = subprocess.run(
-                [
-                    "ffmpeg", "-nostdin", "-ss", seek, "-i", source_url,
-                    "-vf", filters, "-frames:v", "1", "-q:v", "4",
-                    "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if result.returncode == 0 and result.stdout:
-            name = f"thumb_{asset_id}.jpg"
-            asset = r2.upload_bytes(result.stdout, r2.object_key("thumbnails", name), "image/jpeg")
-            return {"thumbnail_url": asset["url"], "thumbnail_filename": name,
-                    "thumbnail_object_key": asset["object_key"]}
-    return None
+def save_video_thumbnail(source_url: str, asset_id: str) -> dict | None:
+    try:
+        return thumbnails.video_thumbnail(source_url, asset_id)
+    except (OSError, ValueError, thumbnails.subprocess.TimeoutExpired):
+        return None
 
 
 def store_reference_image(chunks, name: str) -> dict[str, str]:
@@ -946,6 +921,8 @@ def save_image_asset(image_bytes: bytes, mime_type: str, settings: dict[str, Any
         "thumbnail_url": thumbnail.get("thumbnail_url"),
         "thumbnail_filename": thumbnail.get("thumbnail_filename"),
         "thumbnail_object_key": thumbnail.get("thumbnail_object_key"),
+        "thumbnail_width": thumbnail.get("thumbnail_width"),
+        "thumbnail_height": thumbnail.get("thumbnail_height"),
         "model": model,
         "prompt": str(settings.get("prompt") or ""),
         "meta": meta,
@@ -986,6 +963,8 @@ def save_video_asset(media_url: str, settings: dict[str, Any]) -> dict[str, Any]
         "thumbnail_url": thumbnail.get("thumbnail_url"),
         "thumbnail_filename": thumbnail.get("thumbnail_filename"),
         "thumbnail_object_key": thumbnail.get("thumbnail_object_key"),
+        "thumbnail_width": thumbnail.get("thumbnail_width"),
+        "thumbnail_height": thumbnail.get("thumbnail_height"),
         "model": str(settings.get("model") or ""),
         "prompt": str(settings.get("prompt") or ""),
         "meta": f"{settings.get('duration')}s · {settings.get('aspect_ratio')}",
@@ -1143,6 +1122,7 @@ def run_image_task(internal_task_id: str, settings: dict):
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
+            thumbnail_width=asset.get("thumbnail_width"), thumbnail_height=asset.get("thumbnail_height"),
             **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
         )
     except TaskTrackingEnded:
@@ -1267,6 +1247,7 @@ def run_video_task(internal_task_id: str, settings: dict):
             filename=asset["filename"],
             thumbnail_url=asset.get("thumbnail_url"),
             thumbnail_filename=asset.get("thumbnail_filename"),
+            thumbnail_width=asset.get("thumbnail_width"), thumbnail_height=asset.get("thumbnail_height"),
             **{key: asset.get(key) for key in ("object_key", "thumbnail_object_key", "content_type", "size", "sha256")},
         )
     except TaskTrackingEnded:
