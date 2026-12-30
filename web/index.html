@@ -514,7 +514,7 @@
                 <!-- Preview Modal -->
                 <transition name="fade">
                     <div v-if="selectedResult" role="dialog" aria-label="作品预览" class="preview-modal fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl transition-opacity duration-150" :class="previewDragOut ? 'pointer-events-none opacity-0' : ''" @click.self="closePreview">
-                        <div class="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-950/90 shadow-[0_30px_90px_rgba(0,0,0,0.65)]">
+                        <div :class="{ 'desktop-viewer': !mobile && selectedResult.status === 'completed' }" class="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-950/90 shadow-[0_30px_90px_rgba(0,0,0,0.65)]">
                             <div class="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-4">
                                 <div class="min-w-0">
                                     <p class="text-sm font-semibold text-white">{{ selectedResult.model }}</p>
@@ -525,7 +525,7 @@
                                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                 </button>
                             </div>
-                            <div class="relative flex-1 overflow-auto p-5" @touchstart.capture.passive="beginSwipe" @touchend.capture.passive="finishSwipe" @touchcancel.capture.passive="finishSwipe">
+                            <div class="preview-stage relative flex-1 overflow-auto p-5" @touchstart.capture.passive="beginSwipe" @touchend.capture.passive="finishSwipe" @touchcancel.capture.passive="finishSwipe">
                                 <div v-if="selectedResult.status === 'error' || selectedResult.status === 'failed'" class="space-y-4">
                                     <div class="rounded-2xl border border-red-400/20 bg-red-950/30 p-4 text-red-100">
                                         <p class="mb-2 text-sm font-semibold text-red-200">任务报错</p>
@@ -715,6 +715,28 @@
 
     <style>
         #app > main > section:has(.preview-modal:not(.pointer-events-none)) { z-index: 40; }
+        /* Keep the shell and navigation stationary while media loads or changes aspect. */
+        .preview-modal .desktop-viewer {
+            display: grid;
+            grid-template-rows: 68px minmax(0, 1fr) 64px;
+            width: 100%; max-width: none;
+            height: calc(100dvh - 32px); max-height: none;
+        }
+        .desktop-viewer > div { min-width: 0; padding-block: 0; }
+        .desktop-viewer > div:first-child p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+        .desktop-viewer > div:last-child { flex-wrap: nowrap; }
+        .desktop-viewer > div:last-child > div { flex: none; }
+        .desktop-viewer .preview-stage { overflow: hidden; padding: 8px 76px; background: #030611; }
+        .desktop-viewer .preview-stage :is(.touch-none, video) {
+            width: 100%; height: 100%; min-height: 0; max-height: none;
+            overflow: hidden; border: 0; border-radius: 0; object-fit: contain;
+        }
+        .desktop-viewer .preview-stage img {
+            width: auto; height: auto; max-width: 100%; max-height: 100%;
+            object-fit: contain; border: 0; border-radius: 4px;
+        }
+        .desktop-viewer .preview-arrow:first-of-type { left: 14px; }
+        .desktop-viewer .preview-arrow:last-of-type { right: 14px; }
         .fade-enter-active, .fade-leave-active { transition: opacity 0.4s ease; }
         .fade-enter-from, .fade-leave-to { opacity: 0; }
         @keyframes shimmer { 100% { transform: translateX(100%); } }
