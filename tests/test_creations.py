@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from unittest.mock import patch
 
 import httpx
@@ -29,6 +31,47 @@ class CreationTests(ChatApiTestBase):
         events = _sse_events(r.text)
         self.assertEqual(events[-1]['type'], 'done', events)
         return next(e for e in events if e['type']=='creation')
+
+    async def test_serial_parallel_and_excess_calls_share_message_limit(self):
+        for content, groups, expected in [('生成5张不同风格的动漫人物',[1,1,1,1,1],5),
+                                           ('生成五张插画',[5],5), ('生成12张海报',[3,9],10),
+                                           ('生成三张风景',[8],3), ('生成一组图片',[15],10)]:
+            with self.subTest(content=content):
+                remaining = iter(groups)
+                prompts = []
+                async def stream(provider, model, history, **kwargs):
+                    if prompts:
+                        self.assertEqual(history[-1]['role'], 'tool')
+                        self.assertEqual(json.loads(history[-1]['content'])['remaining'],expected-len(prompts))
+                    for _ in range(next(remaining)):
+                        prompt = f'style {len(prompts)}'
+                        prompts.append(prompt)
+                        yield {'type':'tool','call':{'id':str(len(prompts)), 'type':'function', 'function':{
+                            'name':'generate_image','arguments':json.dumps({'prompt':prompt})}}}
+                    yield {'type':'finish','reason':'tool_calls'}
+                with patch.object(chat,'stream_upstream_chat',stream):
+                    r = await self.client.post(self.root+'/messages',json={'content':content},headers={'X-Creation-Mode':'auto'})
+                events = _sse_events(r.text)
+                self.assertEqual(events[-1]['type'],'done',events)
+                ids = [e['id'] for e in events if e['type']=='creation' and e['auto']]
+                self.assertEqual(len(set(ids)),expected)
+                cards = [c for c in app.creations.history(self.cid)[0] if c['id'] in ids]
+                self.assertEqual([c['params']['prompt'] for c in cards],prompts[:expected])
+                self.assertEqual(len({c['batch'] for c in cards}),1)
+
+    async def test_migration_preserves_old_card_and_rejects_eleventh_slot(self):
+        with closing(sqlite3.connect(chat.CHAT_DB_PATH)) as db, db:
+            db.execute('DROP TABLE chat_creations')
+            db.execute('CREATE TABLE chat_creations(id TEXT PRIMARY KEY,conversation_id TEXT,message_id INTEGER UNIQUE,kind TEXT,params TEXT,task_id TEXT UNIQUE,claimed_at REAL)')
+            db.execute("INSERT INTO chat_creations VALUES('old',?,1,'image','{}','task',42)",(self.cid,))
+        chat.init_chat_db()
+        chat.init_chat_db()
+        with closing(sqlite3.connect(chat.CHAT_DB_PATH)) as db, db:
+            self.assertEqual(db.execute('SELECT id,task_id,slot FROM chat_creations').fetchone(), ('old','task',1))
+            sql = "INSERT INTO chat_creations(id,conversation_id,message_id,kind,params,slot) VALUES('new',?,1,'image','{}',?)"
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(sql,(self.cid,11))
+            db.execute(sql,(self.cid,2))
 
     async def test_confirm_once_then_reuse_original_as_video_frame(self):
         proposal = await self.propose(aspect_ratio='9:16', image_size='2K')

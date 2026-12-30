@@ -138,8 +138,9 @@ CREATE TABLE IF NOT EXISTS chat_conversations (
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chat_creations (
-    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, message_id INTEGER NOT NULL UNIQUE,
-    kind TEXT NOT NULL, params TEXT NOT NULL, task_id TEXT UNIQUE, claimed_at REAL
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, message_id INTEGER NOT NULL,
+    kind TEXT NOT NULL, params TEXT NOT NULL, task_id TEXT UNIQUE, claimed_at REAL,
+    slot INTEGER NOT NULL DEFAULT 1 CHECK(slot BETWEEN 1 AND 10), UNIQUE(message_id,slot)
 );
 CREATE INDEX IF NOT EXISTS creation_history ON chat_creations(conversation_id, message_id);
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -199,6 +200,16 @@ def init_chat_db() -> None:
     with closing(_db()) as conn:
         with conn:
             conn.executescript(_SCHEMA)
+            if 'slot' not in {r['name'] for r in conn.execute('PRAGMA table_info(chat_creations)')}:
+                # Rebuild the original UNIQUE(message_id) table atomically, retaining card order.
+                conn.execute('BEGIN IMMEDIATE')
+                conn.execute('ALTER TABLE chat_creations RENAME TO single_creations')
+                start = _SCHEMA.index('CREATE TABLE IF NOT EXISTS chat_creations')
+                conn.execute(_SCHEMA[start:_SCHEMA.index(';', start)])
+                conn.execute('''INSERT INTO chat_creations(rowid,id,conversation_id,message_id,kind,params,task_id,claimed_at)
+                                SELECT rowid,id,conversation_id,message_id,kind,params,task_id,claimed_at FROM single_creations''')
+                conn.execute('DROP TABLE single_creations')
+                conn.execute('CREATE INDEX creation_history ON chat_creations(conversation_id,message_id)')
             # 兼容旧库：补充 chat_messages.attachments 列
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
             if "attachments" not in columns:
@@ -1029,6 +1040,7 @@ async def stream_upstream_chat(
     *,
     proxy: Optional[str] = None,
     tools: Optional[list] = None,
+    tool_choice: str = 'auto',
 ) -> AsyncIterator[dict[str, Any]]:
     """调用上游 /chat/completions 并逐事件产出（delta / reasoning / usage / finish）。"""
     url = _chat_completions_url(provider["baseUrl"])
@@ -1039,7 +1051,7 @@ async def stream_upstream_chat(
     }
     body = {"model": model_id, "messages": messages, "stream": True}
     if tools:
-        body.update(tools=tools, tool_choice='auto')
+        body.update(tools=tools, tool_choice=tool_choice)
     calls = {}
     timeout = httpx.Timeout(connect=15.0, read=600.0, write=30.0, pool=15.0)
     kwargs: dict[str, Any] = {"timeout": timeout, "trust_env": False}
@@ -1099,8 +1111,8 @@ async def stream_upstream_chat(
                                 call['function'][field] += (part.get('function') or {}).get(field) or ''
                     for event in _events_from_chunk(chunk):
                         yield event
-                for call in calls.values():
-                    yield {'type': 'tool', 'call': call}
+                for idx in sorted(calls):
+                    yield {'type': 'tool', 'call': calls[idx]}
     except ChatUpstreamError:
         raise
     except httpx.TimeoutException as exc:

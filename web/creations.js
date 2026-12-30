@@ -7,6 +7,7 @@ window.CreationTray = {
         const cards = ref([]), assets = ref({}), models = ref({image: [], video: []});
         const selected = ref(''), panel = ref(''), busy = ref(false), error = ref('');
         const card = computed(() => cards.value.find(c => c.id === selected.value) || cards.value.at(-1));
+        const batch = computed(() => cards.value.filter(c => c.batch === card.value?.batch && c.status === 'draft'));
         const labels = {draft:'待确认', starting:'提交中', pending:'排队中', running:'生成中', completed:'已完成', error:'失败', failed:'失败'};
         const running = c => ['starting','pending','running'].includes(c.status);
         const path = id => `/api/chat/conversations/${encodeURIComponent(id)}/creations`;
@@ -61,11 +62,32 @@ window.CreationTray = {
                 busy.value = false;
             }
         }
+        let queue = Promise.resolve();
+        function enqueue(id, items) {
+            queue = queue.then(async () => {
+                for (const item of items) {
+                    try {
+                        await props.api(path(id) + '/' + item.id, {method:'POST', body:JSON.stringify({params:item.params})});
+                        emit('submitted');
+                    } catch (e) {
+                        if (props.cid === id) error.value = (item.label || '提交失败') + '：' + e.message;
+                    }
+                }
+                await refresh(id);
+            });
+            return queue;
+        }
+        async function confirmBatch() {
+            if (busy.value || !batch.value.length) return;
+            busy.value = true; error.value = '';
+            try { await enqueue(props.cid, JSON.parse(JSON.stringify(batch.value))); }
+            finally { busy.value = false; }
+        }
         expose({receive(id, event) {
             if (props.cid === id) {
                 selected.value = event.id; panel.value = 'cards'; error.value = '';
             }
-            if (event.auto && props.modelValue === 'auto' && !busy.value) act('auto', event.id, id);
+            if (event.auto && props.modelValue === 'auto') enqueue(id, [{id:event.id}]);
             else refresh(id);
         }});
         const toggle = name => {
@@ -97,7 +119,7 @@ window.CreationTray = {
             if (list.includes(label)) list.splice(list.indexOf(label), 1); else list.push(label);
             if (card.value.kind === 'video') { p.frames = list.length > 0 && list.length <= 2; reset(); }
         };
-        return {card, cards, assets, labels, selected, panel, busy, error, models, catalog, fields, running, toggle, act, reset, reference,
+        return {card, cards, batch, confirmBatch, assets, labels, selected, panel, busy, error, models, catalog, fields, running, toggle, act, reset, reference,
             names:{aspect_ratio:'比例', duration:'时长（秒）', resolution:'分辨率', quality:'质量', image_size:'尺寸'}};
     },
     template: `
@@ -123,13 +145,14 @@ window.CreationTray = {
                 <label>提示词<select v-model="prefs.optimize"><option value="original">原文</option><option value="smart">智能优化</option><option value="pro">专业优化</option></select></label>
             </div>
             <small v-if="prefs.aspect_ratio==='subject'">人像默认 9:16，风景、海报等默认 16:9。对话中指定的比例优先。</small>
-            <small>仅可使用已配置密钥的模型。自动生成会直接提交，每轮最多一项。</small>
+            <small>仅可使用已配置密钥的模型。自动生成会直接提交，每条消息最多 10 项。</small>
         </div>
         <div v-if="panel==='cards'" class="ct-box">
             <p v-if="!card">试试「生成一张 9:16 的城市夜景图」</p>
             <select v-if="cards.length" aria-label="本次对话的作品" :value="card.id" @change="selected=$event.target.value;error=''">
                 <option v-for="c in [...cards].reverse()" :value="c.id">{{c.label}} · {{labels[c.status]}} · {{c.params.model}}</option>
             </select>
+            <button v-if="batch.length > 1 && modelValue !== 'off'" :disabled="busy || streaming" @click="confirmBatch">确认本批全部生成（{{batch.length}} 项）</button>
             <template v-if="card?.status==='draft'">
                 <textarea rows="3" aria-label="生成提示词" placeholder="描述你想要的画面或运镜" v-model="card.params.prompt"></textarea>
                 <select aria-label="生成模型" v-model="card.params.model" @change="reset"><option v-for="m in models[card.kind]" :value="m">{{m}}</option></select>
